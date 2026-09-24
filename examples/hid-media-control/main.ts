@@ -102,6 +102,8 @@ class MediaControlAppBehavior extends Behavior {
 		connectionCount: 0,
 		subscribed: false,
 		subscribedReportCount: 0,
+		suspended: false,
+		suspendedConnectionCount: 0,
 	};
 
 	onCreate(_application: MC.Application, data: AppData) {

@@ -1,7 +1,7 @@
 # HID Media Control Server
 
-Reusable BLE HID Consumer Control peripheral for playback, track navigation, recording, mute, and volume usages with
-bonding, battery reporting, and automatic release reports.
+Reusable BLE HID Consumer Control peripheral for playback, track navigation, recording, repeat, audio adjustment, mute,
+and volume usages with bonding, battery reporting, automatic release reports, and HID suspend/resume handling.
 
 The module requires a Moddable SDK target that provides the `embedded:io/bluetoothle/peripheral` GATT server. The
 included touchscreen example uses the real BLE service on ESP32 targets and a mock service in the simulator.
@@ -92,10 +92,30 @@ exported `USAGE` values:
 | `STOP` | `0x00b7` | `stop` |
 | `EJECT` | `0x00b8` | `eject` |
 | `RANDOM_PLAY` | `0x00b9` | `random-play` |
+| `REPEAT` | `0x00bc` | `repeat` |
+| `TRACK_NORMAL` | `0x00be` | `track-normal` |
+| `FRAME_FORWARD` | `0x00c0` | `frame-forward` |
+| `FRAME_BACK` | `0x00c1` | `frame-back` |
+| `REPEAT_FROM_MARK` | `0x00c4` | `repeat-from-mark` |
+| `TRACKING_INCREMENT` | `0x00ca` | `tracking-increment` |
+| `TRACKING_DECREMENT` | `0x00cb` | `tracking-decrement` |
+| `STOP_EJECT` | `0x00cc` | `stop-eject` |
 | `PLAY_PAUSE` | `0x00cd` | `play-pause` |
+| `PLAY_SKIP` | `0x00ce` | `play-skip` |
 | `MUTE` | `0x00e2` | `mute` |
+| `BASS_BOOST` | `0x00e5` | `bass-boost` |
+| `SURROUND_MODE` | `0x00e6` | `surround-mode` |
+| `LOUDNESS` | `0x00e7` | `loudness` |
 | `VOLUME_UP` | `0x00e9` | `volume-up` |
 | `VOLUME_DOWN` | `0x00ea` | `volume-down` |
+| `SPEED_SELECT` | `0x00f0` | `speed-select` |
+| `SLOW` | `0x00f5` | `slow` |
+| `BALANCE_RIGHT` | `0x0150` | `balance-right` |
+| `BALANCE_LEFT` | `0x0151` | `balance-left` |
+| `BASS_INCREMENT` | `0x0152` | `bass-increment` |
+| `BASS_DECREMENT` | `0x0153` | `bass-decrement` |
+| `TREBLE_INCREMENT` | `0x0154` | `treble-increment` |
+| `TREBLE_DECREMENT` | `0x0155` | `treble-decrement` |
 
 `getUsageName(usage)` returns the table's diagnostic name or `"unknown"` for another value.
 
@@ -106,11 +126,17 @@ exported `USAGE` values:
 - `isAdvertising()` reports the server's tracked advertising state.
 - `isConnected()` reports whether any host is connected.
 - `hasSubscribedHost()` reports whether any host subscribed to the Consumer Control input report.
-- `getConnectionState()` returns `connected`, `connectionCount`, `subscribed`, and `subscribedReportCount`.
+- `getConnectionState()` returns `connected`, `connectionCount`, `subscribed`, `subscribedReportCount`, `suspended`,
+  and `suspendedConnectionCount`. `suspended` is `true` when at least one connected host has suspended HID traffic.
 - `close()` cancels pending releases, closes the GATT server, and releases its resources. A closed instance cannot be
   reopened.
 
-`onConnectionChanged(state)` runs after connection, disconnection, subscription, unsubscription, and `close()`.
+`onConnectionChanged(state)` runs after connection, disconnection, subscription, unsubscription, HID suspend/resume, and
+`close()`.
+
+When a host writes Suspend (`0`) to the HID Control Point, pending automatic releases are cancelled and Consumer Control
+reports to that host are suppressed. Exit Suspend (`1`) resumes reports; an earlier press is not replayed. With multiple
+hosts, suspension is tracked independently for each connection, so active hosts continue to receive reports.
 
 ## Battery
 

@@ -23,6 +23,7 @@ type MediaControlConnection = {
 	notify(characteristic: unknown, value: ArrayBuffer, callback?: (error?: Error | number) => void): void;
 	subscribedReports?: MediaControlCharacteristic[];
 	batterySubscribed?: boolean;
+	suspended?: boolean;
 	releaseTimer?: ReturnType<typeof Timer.set>;
 };
 
@@ -45,6 +46,8 @@ type ConnectionState = {
 	connectionCount: number;
 	subscribed: boolean;
 	subscribedReportCount: number;
+	suspended: boolean;
+	suspendedConnectionCount: number;
 };
 
 type ConnectionHandler = ((state: ConnectionState) => void) | null;
@@ -61,10 +64,30 @@ const USAGE = {
 	STOP: 0x00b7,
 	EJECT: 0x00b8,
 	RANDOM_PLAY: 0x00b9,
+	REPEAT: 0x00bc,
+	TRACK_NORMAL: 0x00be,
+	FRAME_FORWARD: 0x00c0,
+	FRAME_BACK: 0x00c1,
+	REPEAT_FROM_MARK: 0x00c4,
+	TRACKING_INCREMENT: 0x00ca,
+	TRACKING_DECREMENT: 0x00cb,
+	STOP_EJECT: 0x00cc,
 	PLAY_PAUSE: 0x00cd,
+	PLAY_SKIP: 0x00ce,
 	MUTE: 0x00e2,
+	BASS_BOOST: 0x00e5,
+	SURROUND_MODE: 0x00e6,
+	LOUDNESS: 0x00e7,
 	VOLUME_UP: 0x00e9,
 	VOLUME_DOWN: 0x00ea,
+	SPEED_SELECT: 0x00f0,
+	SLOW: 0x00f5,
+	BALANCE_RIGHT: 0x0150,
+	BALANCE_LEFT: 0x0151,
+	BASS_INCREMENT: 0x0152,
+	BASS_DECREMENT: 0x0153,
+	TREBLE_INCREMENT: 0x0154,
+	TREBLE_DECREMENT: 0x0155,
 } as const;
 Object.freeze(USAGE);
 
@@ -79,10 +102,30 @@ const USAGE_NAME: Readonly<Record<number, string>> = Object.freeze({
 	[USAGE.STOP]: "stop",
 	[USAGE.EJECT]: "eject",
 	[USAGE.RANDOM_PLAY]: "random-play",
+	[USAGE.REPEAT]: "repeat",
+	[USAGE.TRACK_NORMAL]: "track-normal",
+	[USAGE.FRAME_FORWARD]: "frame-forward",
+	[USAGE.FRAME_BACK]: "frame-back",
+	[USAGE.REPEAT_FROM_MARK]: "repeat-from-mark",
+	[USAGE.TRACKING_INCREMENT]: "tracking-increment",
+	[USAGE.TRACKING_DECREMENT]: "tracking-decrement",
+	[USAGE.STOP_EJECT]: "stop-eject",
 	[USAGE.PLAY_PAUSE]: "play-pause",
+	[USAGE.PLAY_SKIP]: "play-skip",
 	[USAGE.MUTE]: "mute",
+	[USAGE.BASS_BOOST]: "bass-boost",
+	[USAGE.SURROUND_MODE]: "surround-mode",
+	[USAGE.LOUDNESS]: "loudness",
 	[USAGE.VOLUME_UP]: "volume-up",
 	[USAGE.VOLUME_DOWN]: "volume-down",
+	[USAGE.SPEED_SELECT]: "speed-select",
+	[USAGE.SLOW]: "slow",
+	[USAGE.BALANCE_RIGHT]: "balance-right",
+	[USAGE.BALANCE_LEFT]: "balance-left",
+	[USAGE.BASS_INCREMENT]: "bass-increment",
+	[USAGE.BASS_DECREMENT]: "bass-decrement",
+	[USAGE.TREBLE_INCREMENT]: "treble-increment",
+	[USAGE.TREBLE_DECREMENT]: "treble-decrement",
 });
 
 function getUsageName(usage: number): string {
@@ -288,7 +331,8 @@ class HIDMediaControlServer {
 						{
 							uuid: "2a4a",
 							properties: GATTServer.properties.readEncrypted,
-							value: Uint8Array.of(0x11, 0x01, 0x00, 0x03),
+							// HID 1.11, no country code, normally connectable without remote wake.
+							value: Uint8Array.of(0x11, 0x01, 0x00, 0x02),
 						},
 						{
 							uuid: "2a4b",
@@ -298,8 +342,19 @@ class HIDMediaControlServer {
 						{
 							uuid: "2a4c",
 							properties: GATTServer.properties.writeWithOutResponse | GATTServer.properties.writeEncrypted,
-							onWrite() {
-								// The host may suspend or resume the device. No application power state is kept here.
+							onWrite(value: ArrayBuffer, connection: MediaControlConnection) {
+								const command = new Uint8Array(value);
+								if (command.byteLength !== 1 || (command[0] !== 0 && command[0] !== 1)) {
+									trace("[moddablue/hid] ignored invalid HID Control Point command\n");
+									return;
+								}
+
+								const suspended = command[0] === 0;
+								if (connection.suspended === suspended) return;
+								connection.suspended = suspended;
+								mediaControl.#clearReleaseTimer(connection);
+								trace(`[moddablue/hid] media control ${suspended ? "suspended" : "resumed"}\n`);
+								mediaControl.#emitConnectionChanged();
 							},
 						},
 						inputReport,
@@ -317,6 +372,7 @@ class HIDMediaControlServer {
 				trace("[moddablue/hid] media control connected\n");
 				mediaControl.#advertising = false;
 				connection.subscribedReports = [];
+				connection.suspended = false;
 				mediaControl.#connections.push(connection);
 				mediaControl.#emitConnectionChanged();
 			},
@@ -380,7 +436,7 @@ class HIDMediaControlServer {
 		const notified = this.pressUsage(usage);
 		if (!notified) return false;
 		for (const connection of this.#connections) {
-			if ((connection.subscribedReports?.length ?? 0) === 0) continue;
+			if ((connection.subscribedReports?.length ?? 0) === 0 || connection.suspended) continue;
 			connection.releaseTimer = Timer.set(() => {
 				this.#sendReportToConnection(connection, emptyMediaControlReport, false);
 				delete connection.releaseTimer;
@@ -414,14 +470,18 @@ class HIDMediaControlServer {
 
 	getConnectionState(): ConnectionState {
 		let subscribedReportCount = 0;
+		let suspendedConnectionCount = 0;
 		for (const connection of this.#connections) {
 			subscribedReportCount += connection.subscribedReports?.length ?? 0;
+			if (connection.suspended) suspendedConnectionCount += 1;
 		}
 		return {
 			connected: this.isConnected(),
 			connectionCount: this.#connections.length,
 			subscribed: subscribedReportCount > 0,
 			subscribedReportCount,
+			suspended: suspendedConnectionCount > 0,
+			suspendedConnectionCount,
 		};
 	}
 
@@ -468,7 +528,7 @@ class HIDMediaControlServer {
 
 	#sendReportToConnection(connection: MediaControlConnection, report: Uint8Array, clearReleaseTimer = true): boolean {
 		const reports = connection.subscribedReports ?? [];
-		if (reports.length === 0) return false;
+		if (reports.length === 0 || connection.suspended) return false;
 		if (clearReleaseTimer) {
 			this.#clearReleaseTimer(connection);
 		}

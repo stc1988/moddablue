@@ -7,6 +7,8 @@ const INITIAL_STATE: ConnectionState = Object.freeze({
 	connectionCount: 0,
 	subscribed: false,
 	subscribedReportCount: 0,
+	suspended: false,
+	suspendedConnectionCount: 0,
 });
 
 class MockHIDMediaControlServer implements HIDMediaControlService {

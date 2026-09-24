@@ -3,6 +3,8 @@ type ConnectionState = {
 	connectionCount: number;
 	subscribed: boolean;
 	subscribedReportCount: number;
+	suspended: boolean;
+	suspendedConnectionCount: number;
 };
 
 type HIDMediaControlServiceOptions = {
