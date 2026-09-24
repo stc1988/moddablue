@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { GATTServer } from "embedded:io/bluetoothle/peripheral";
 import Timer from "timer";
 
@@ -23,13 +22,19 @@ const ANCS_SOLICIT_UUID128 = Uint8Array.of(
 const BATTERY_SERVICE_UUID = "180f";
 const BATTERY_LEVEL_CHARACTERISTIC_UUID = "2a19";
 
+interface ANCSPairingServerOptions {
+	deviceName?: string;
+	onPaired?(address: unknown): void;
+}
+
 class ANCSPairingServer {
-	#server;
+	declare onPaired: ANCSPairingServerOptions["onPaired"];
+	#server: GATTServer;
 	#secured = false;
-	#address;
+	#address: unknown;
 	#transitioning = false;
 
-	constructor(options = {}) {
+	constructor(options: ANCSPairingServerOptions = {}) {
 		const pairingServer = this;
 		this.onPaired = options.onPaired;
 		this.#server = new GATTServer({
@@ -108,3 +113,4 @@ class ANCSPairingServer {
 }
 
 export default ANCSPairingServer;
+export type { ANCSPairingServerOptions };

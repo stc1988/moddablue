@@ -1,7 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const { TextDecoder } = require("node:util");
-const fontkit = require("fontkit");
+const { TextDecoder: NodeTextDecoder } = require("node:util") as typeof import("node:util");
+const fontkit = require("fontkit") as typeof import("fontkit");
 
 /*
  * フォントが収録している文字から、Moddable の `characterFiles` に渡す文字一覧を生成する。
@@ -41,7 +41,7 @@ const args = process.argv.slice(2);
 const hasFontArgument = args[0] && !args[0].startsWith("--");
 const fontPath = hasFontArgument ? args.shift() : DEFAULT_FONT_PATH;
 let additionalCharactersFromCli = "";
-let outputPathFromCli;
+let outputPathFromCli: string | undefined;
 
 while (args.length > 0) {
 	const option = args.shift();
@@ -79,10 +79,10 @@ const outputPath = outputPathFromCli
 		? path.join(fontDir, `${fontBaseName}-chars.txt`)
 		: DEFAULT_OUTPUT_PATH;
 
-let font;
+let font: import("fontkit").Font;
 
 try {
-	font = fontkit.openSync(resolvedFontPath);
+	font = fontkit.openSync(resolvedFontPath) as import("fontkit").Font;
 } catch (error) {
 	console.error(
 		`Failed to open font file: ${resolvedFontPath}\n${error instanceof Error ? error.message : String(error)}`,
@@ -90,8 +90,8 @@ try {
 	process.exit(1);
 }
 
-const fontCodePoints = new Set(font.characterSet);
-const selectedCodePoints = new Set();
+const fontCodePoints = new Set<number>(font.characterSet as number[]);
+const selectedCodePoints = new Set<number>();
 
 for (const cp of fontCodePoints) {
 	// C0、DEL、C1 の制御文字は除外
@@ -109,16 +109,18 @@ const blockCharacterCount = selectedCodePoints.size;
 
 for (const character of JIS_LEVEL_1_KANJI) {
 	const cp = character.codePointAt(0);
+	if (cp === undefined) continue;
 
 	if (fontCodePoints.has(cp)) selectedCodePoints.add(cp);
 }
 
 const jisLevel1CharacterCount = selectedCodePoints.size - blockCharacterCount;
 const baseCharacterCount = selectedCodePoints.size;
-const missingAdditionalCharacters = [];
+const missingAdditionalCharacters: string[] = [];
 
 for (const character of requestedAdditionalCharacters) {
 	const cp = character.codePointAt(0);
+	if (cp === undefined) continue;
 
 	if (fontCodePoints.has(cp)) {
 		selectedCodePoints.add(cp);
@@ -143,9 +145,9 @@ if (missingAdditionalCharacters.length > 0) {
 	console.warn(`not in font: ${missingAdditionalCharacters.join("")}`);
 }
 
-function createJisLevel1Kanji() {
-	const decoder = new TextDecoder("shift_jis", { fatal: true });
-	const characters = [];
+function createJisLevel1Kanji(): string[] {
+	const decoder = new NodeTextDecoder("shift_jis", { fatal: true });
+	const characters: string[] = [];
 
 	for (let ku = 16; ku <= 47; ku++) {
 		const row = ku + 0x20;

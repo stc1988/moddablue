@@ -4,8 +4,8 @@ These instructions apply only to `modules/ams/`.
 
 ## Responsibilities
 
-- `AMSClient.js` owns GATT service discovery, AMS subscriptions, GAP Device Name reads, and AMS entity parsing.
-- `AMSPairingServer.js` owns the short-lived BLE peripheral pairing and solicitation flow.
+- `AMSClient.ts` owns GATT service discovery, AMS subscriptions, GAP Device Name reads, and AMS entity parsing.
+- `AMSPairingServer.ts` owns the short-lived BLE peripheral pairing and solicitation flow.
 - The module must remain independent of Piu and application-specific models.
 
 ## Invariants

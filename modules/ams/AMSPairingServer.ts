@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { GATTServer } from "embedded:io/bluetoothle/peripheral";
 
 const DEFAULT_DEVICE_NAME = "AMS Client";
@@ -28,14 +27,21 @@ const AMS_SOLICIT_UUID128 = Uint8Array.of(
 	0x89,
 );
 
-class AMSPairingServer {
-	#server;
-	#onPaired;
-	#advertisedDeviceName;
-	#pairingSecured = false;
-	#peerAddress;
+interface AMSPairingServerOptions {
+	deviceName?: string;
+	advertisedDeviceName?: string;
+	batteryLevel?: number;
+	onPaired?(address: unknown): void;
+}
 
-	constructor(options = {}) {
+class AMSPairingServer {
+	#server: GATTServer;
+	#onPaired: AMSPairingServerOptions["onPaired"];
+	#advertisedDeviceName: string;
+	#pairingSecured = false;
+	#peerAddress: unknown;
+
+	constructor(options: AMSPairingServerOptions = {}) {
 		const deviceName = options.deviceName ?? DEFAULT_DEVICE_NAME;
 		const batteryLevel = options.batteryLevel ?? DEFAULT_BATTERY_LEVEL;
 		this.#advertisedDeviceName = options.advertisedDeviceName ?? DEFAULT_ADVERTISED_DEVICE_NAME;
@@ -134,3 +140,4 @@ class AMSPairingServer {
 }
 
 export default AMSPairingServer;
+export type { AMSPairingServerOptions };

@@ -4,9 +4,9 @@ These instructions apply only to `modules/ancs/`.
 
 ## Responsibilities
 
-- `ANCSService.js` coordinates pairing, client lifecycle, reconnects, notification state, app-name caching, and actions.
-- `ANCSClient.js` owns GATT discovery, subscriptions, control-point writes, and response parsing.
-- `ANCSPairingServer.js` owns the short-lived BLE peripheral pairing and solicitation flow.
+- `ANCSService.ts` coordinates pairing, client lifecycle, reconnects, notification state, app-name caching, and actions.
+- `ANCSClient.ts` owns GATT discovery, subscriptions, control-point writes, and response parsing.
+- `ANCSPairingServer.ts` owns the short-lived BLE peripheral pairing and solicitation flow.
 - The module must remain independent of application UI.
 
 ## Invariants

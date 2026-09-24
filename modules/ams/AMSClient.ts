@@ -1,7 +1,10 @@
-// @ts-nocheck
 import { GATTClient } from "embedded:io/bluetoothle/central";
 import TextDecoder from "text/decoder";
 import Timer from "timer";
+
+type GATTCharacteristic = Parameters<GATTClient["subscribe"]>[0];
+type GATTClientOptions = ConstructorParameters<typeof GATTClient>[0] & { mtu: number };
+type TimerHandle = ReturnType<typeof Timer.set>;
 
 const GAP_SERVICE_UUID = "1800";
 const DEVICE_NAME_CHARACTERISTIC_UUID = "2a00";
@@ -85,20 +88,57 @@ const RemoteCommandID = Object.freeze({
 	BOOKMARK_TRACK: 13,
 });
 
+type RemoteCommand = (typeof RemoteCommandID)[keyof typeof RemoteCommandID];
+
+interface AMSState {
+	player: {
+		name?: string;
+		volume?: number;
+	};
+	playback: {
+		state?: number;
+		rate?: number;
+		elapsed?: number;
+	};
+	track: {
+		artist?: string;
+		album?: string;
+		title?: string;
+		duration?: number;
+	};
+	deviceName?: string;
+}
+
+interface AMSClientDelegate {
+	onAMSConnected?(address: unknown): void;
+	onAMSDeviceNameChanged?(name: string): void;
+	onAMSStateChanged?(state: AMSState): void;
+	onAMSError?(error: unknown): void;
+}
+
+interface EntityAttributeRead {
+	entityID: number;
+	attributeID: number;
+	callback(error?: unknown, value?: string): void;
+}
+
+type AMSCharacteristics = Partial<Record<"remoteCommand" | "entityUpdate" | "entityAttribute", GATTCharacteristic>>;
+
 class AMSClient {
-	#gatt;
-	#amsCharacteristics = {};
+	declare delegate: AMSClientDelegate;
+	#gatt: GATTClient | undefined;
+	#amsCharacteristics: AMSCharacteristics = {};
 	#supportedRemoteCommands = new Uint8Array();
-	#entityAttributeReads = [];
+	#entityAttributeReads: EntityAttributeRead[] = [];
 	#readingEntityAttribute = false;
-	#entityAttributeReadTimer;
-	#state = {
+	#entityAttributeReadTimer: TimerHandle | undefined;
+	#state: AMSState = {
 		player: {},
 		playback: {},
 		track: {},
 	};
 
-	constructor(delegate) {
+	constructor(delegate: AMSClientDelegate) {
 		this.delegate = delegate;
 	}
 
@@ -111,7 +151,7 @@ class AMSClient {
 
 		this.#resetConnectionState();
 		const client = this;
-		this.#gatt = new GATTClient({
+		const options: GATTClientOptions = {
 			address,
 			mtu: GATT_CLIENT_MTU,
 			security: {
@@ -147,11 +187,12 @@ class AMSClient {
 				client.#resetConnectionState();
 				client.delegate?.onAMSError?.(error);
 			},
-		});
+		};
+		this.#gatt = new GATTClient(options);
 		return true;
 	}
 
-	remoteCommand(command) {
+	remoteCommand(command: RemoteCommand) {
 		const characteristic = this.#amsCharacteristics.remoteCommand;
 		if (!this.#gatt || !characteristic) return false;
 		if (!this.#supportedRemoteCommands.includes(command)) return false;
@@ -498,4 +539,5 @@ function decodeText(buffer, context) {
 	}
 }
 
+export type { AMSClientDelegate, AMSState, RemoteCommand };
 export { AMSClient, RemoteCommandID };

@@ -1,13 +1,38 @@
-// @ts-nocheck
-
+import type { ANCSAction, ANCSNotification } from "moddablue/ancs/client";
 import ANCSClient from "moddablue/ancs/client";
 import ANCSPairingServer from "moddablue/ancs/pairing-server";
 import Timer from "timer";
 
+type TimerHandle = ReturnType<typeof Timer.set>;
+
 const RECONNECT_DELAY_MS = 1000;
 
+interface ANCSServiceDelegate {
+	onANCSStatus?(status: string): void;
+	onANCSConnected?(address: unknown): void;
+	onANCSReady?(): void;
+	onANCSNotification?(notification: ANCSNotification): void;
+	onANCSNotificationRemoved?(notification: { uid: number }): void;
+	onANCSServiceChanged?(change: unknown): void;
+	onANCSSessionEnded?(): void;
+	onANCSError?(error: unknown): void;
+}
+
+interface ANCSServiceOptions {
+	deviceName?: string;
+}
+
 class ANCSService {
-	constructor(delegate, options = {}) {
+	declare delegate: ANCSServiceDelegate;
+	declare options: ANCSServiceOptions;
+	declare appNames: Map<string, string>;
+	declare ready: boolean;
+	declare pairingServer: ANCSPairingServer | undefined;
+	declare client: ANCSClient | undefined;
+	declare address: unknown;
+	declare reconnectTimer: TimerHandle | undefined;
+
+	constructor(delegate: ANCSServiceDelegate, options: ANCSServiceOptions = {}) {
 		this.delegate = delegate;
 		this.options = options;
 		this.appNames = new Map();
@@ -27,7 +52,7 @@ class ANCSService {
 		this.delegate?.onANCSStatus?.("pairing");
 	}
 
-	performAction(uid, action) {
+	performAction(uid: number, action: ANCSAction) {
 		return this.client?.performAction(uid, action) ?? false;
 	}
 
@@ -86,3 +111,4 @@ class ANCSService {
 }
 
 export default ANCSService;
+export type { ANCSAction, ANCSNotification, ANCSServiceDelegate, ANCSServiceOptions };

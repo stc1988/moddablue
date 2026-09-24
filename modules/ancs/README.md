@@ -181,5 +181,4 @@ A disconnect represented by the BLE client as an error-less termination triggers
 a value is forwarded to the delegate and is not automatically retried by the current implementation. A Service Changed
 indication always disconnects and schedules reconnection.
 
-These JavaScript modules do not yet publish TypeScript declarations; the shapes documented here describe their current
-public contract.
+The TypeScript modules export their public notification, action, delegate, and option types alongside the runtime APIs.

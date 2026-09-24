@@ -202,5 +202,5 @@ command write failures are also logged rather than forwarded to the delegate.
 ## Exports
 
 `moddablue/ams` exports the `AMSClient` class and frozen `RemoteCommandID` object. The pairing module exports
-`AMSPairingServer` as its default export. These JavaScript modules do not yet publish TypeScript declarations; the
-shapes documented here describe their current public contract.
+`AMSPairingServer` as its default export. The TypeScript modules export their public state, delegate, option, and
+command types alongside the runtime APIs.

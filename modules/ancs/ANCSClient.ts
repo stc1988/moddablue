@@ -1,6 +1,8 @@
-// @ts-nocheck
 import { GATTClient } from "embedded:io/bluetoothle/central";
 import TextDecoder from "text/decoder";
+
+type GATTCharacteristic = Parameters<GATTClient["subscribe"]>[0];
+type GATTClientOptions = ConstructorParameters<typeof GATTClient>[0] & { mtu: number };
 
 const ANCS_SERVICE_UUID = "7905f431-b5ce-4e99-a40f-4b1e122d00d0";
 const NOTIFICATION_SOURCE_UUID = "9fbf120d-6301-42d9-8c58-25e699a21dbd";
@@ -67,6 +69,46 @@ const ATTRIBUTE_NAMES = Object.freeze([
 
 const decoder = new TextDecoder();
 
+type ANCSAction = "positive" | "negative";
+
+interface ANCSNotification {
+	uid: number;
+	event: number;
+	flags: number;
+	category: number;
+	categoryCount: number;
+	appIdentifier?: string;
+	appName?: string;
+	title?: string;
+	subtitle?: string;
+	message?: string;
+	messageSize?: string;
+	date?: string;
+	positiveActionLabel?: string;
+	negativeActionLabel?: string;
+	hasPositiveAction?: boolean;
+	hasNegativeAction?: boolean;
+}
+
+interface ANCSClientDelegate {
+	onANCSConnected?(address: unknown): void;
+	onANCSReady?(): void;
+	onANCSNotification?(notification: ANCSNotification): void;
+	onANCSNotificationRemoved?(notification: ANCSNotification): void;
+	onANCSServiceChanged?(change: { startHandle: number; endHandle: number }): void;
+	onANCSError?(error: unknown): void;
+}
+
+interface ANCSClientOptions {
+	appNames?: Map<string, string>;
+}
+
+type ANCSCharacteristicName = "serviceChanged" | "notificationSource" | "controlPoint" | "dataSource";
+type ANCSCharacteristics = Partial<Record<ANCSCharacteristicName, GATTCharacteristic>>;
+type ActiveRequest =
+	| { type: "notification"; notification: ANCSNotification }
+	| { type: "app"; appIdentifier: string; notification: ANCSNotification };
+
 class ResponseAccumulator {
 	#bytes;
 	length = 0;
@@ -98,14 +140,15 @@ class ResponseAccumulator {
 }
 
 class ANCSClient {
-	#gatt;
-	#characteristics = {};
-	#requests = [];
-	#activeRequest;
+	declare delegate: ANCSClientDelegate;
+	#gatt: GATTClient | undefined;
+	#characteristics: ANCSCharacteristics = {};
+	#requests: ANCSNotification[] = [];
+	#activeRequest: ActiveRequest | undefined;
 	#response = new ResponseAccumulator(GATT_CLIENT_MTU);
-	#appNames;
+	#appNames: Map<string, string>;
 
-	constructor(delegate, options = {}) {
+	constructor(delegate: ANCSClientDelegate, options: ANCSClientOptions = {}) {
 		this.delegate = delegate;
 		this.#appNames = options.appNames ?? new Map();
 	}
@@ -114,7 +157,7 @@ class ANCSClient {
 		if (this.#gatt) return false;
 
 		const client = this;
-		this.#gatt = new GATTClient({
+		const options: GATTClientOptions = {
 			address,
 			mtu: GATT_CLIENT_MTU,
 			security: { bond: true, ioCapabilities: "none", immediate: true },
@@ -141,7 +184,8 @@ class ANCSClient {
 				client.#reset();
 				client.delegate?.onANCSError?.(error);
 			},
-		});
+		};
+		this.#gatt = new GATTClient(options);
 		return true;
 	}
 
@@ -151,7 +195,7 @@ class ANCSClient {
 		this.#reset();
 	}
 
-	performAction(uid, action) {
+	performAction(uid: number, action: ANCSAction | number) {
 		const controlPoint = this.#characteristics.controlPoint;
 		if (!this.#gatt || !controlPoint) return false;
 		const actionID = typeof action === "string" ? ActionID[action] : action;
@@ -305,6 +349,7 @@ class ANCSClient {
 	#handleAppAttributeResponse() {
 		const parsed = parseAppAttributeResponse(this.#response.view());
 		if (!parsed) return;
+		if (this.#activeRequest?.type !== "app") return;
 		const { appIdentifier, notification } = this.#activeRequest;
 		if (parsed.appIdentifier !== appIdentifier) {
 			this.delegate?.onANCSError?.("ANCS app response identifier mismatch");
@@ -395,19 +440,20 @@ function parseAppAttributeResponse(bytes) {
 	return { appIdentifier, displayName: decoder.decode(bytes.subarray(offset, offset + length)) };
 }
 
-function normalizeControlPointError(error) {
-	let status;
+function normalizeControlPointError(error: unknown) {
+	let status: number | undefined;
 	if (typeof error === "number") status = error;
-	else if (typeof error?.status === "number") status = error.status;
-	else if (typeof error?.message === "string") status = Number(error.message);
+	else if (typeof error === "object" && error && "status" in error && typeof error.status === "number")
+		status = error.status;
+	else if (error instanceof Error) status = Number(error.message);
 	else if (typeof error === "string") status = Number(error);
 
-	if (!Number.isInteger(status)) return error;
+	if (status === undefined || !Number.isInteger(status)) return error;
 	const code = status > 0xff ? status & 0xff : status;
 	const definition = ANCS_ERROR_DEFINITIONS[code];
 	if (!definition) return error;
 
-	const normalized = new Error(definition.message);
+	const normalized = new Error(definition.message) as Error & { code: string; status: number };
 	normalized.name = "ANCSControlPointError";
 	normalized.code = definition.code;
 	normalized.status = status;
@@ -425,5 +471,6 @@ function writeUID(bytes, offset, uid) {
 	bytes[offset + 3] = uid >> 24;
 }
 
+export type { ANCSAction, ANCSClientDelegate, ANCSClientOptions, ANCSNotification };
 export { ActionID, AppAttributeID, CategoryID, EventFlag, EventID, NotificationAttributeID };
 export default ANCSClient;
