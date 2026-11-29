@@ -8,21 +8,13 @@
 		"$(MODDABLE)/modules/piu/MC/imageBuffer/manifest.json",
 		"$(MODDABLE)/modules/commodetto/jpeg/manifest.json",
 		"$(MODDABLE)/modules/data/text/decoder/manifest.json",
-		"$(MODDABLE)/examples/io/tcp/fetch/manifest_fetch.json"
+		"$(MODDABLE)/modules/web/fetch"
 	],
 	"config": {
 		"mediaPlayerTrace": true
 	},
 	"creation": {
 		"stack": 512
-	},
-	"typescript": {
-		"tsconfig": {
-			"compilerOptions": {
-				"lib": ["es2024", "esnext.disposable"],
-				"target": "ES2024"
-			}
-		}
 	},
 	"modules": {
 		"*": [

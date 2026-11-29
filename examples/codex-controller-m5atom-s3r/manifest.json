@@ -24,14 +24,6 @@
 			"incremental": 0
 		}
 	},
-	"typescript": {
-		"tsconfig": {
-			"compilerOptions": {
-				"lib": ["es2024", "esnext.disposable"],
-				"target": "ES2024"
-			}
-		}
-	},
 	"platforms": {
 		"esp32/m5atom_s3r": {},
 		"...": {

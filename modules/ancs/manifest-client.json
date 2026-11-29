@@ -1,5 +1,8 @@
 {
-	"include": ["$(MODDABLE)/modules/io/ble/client/manifest.json", "$(MODDABLE)/modules/data/text/decoder/manifest.json"],
+	"include": [
+		"$(MODDABLE)/modules/embedded/io/bluetoothle/central",
+		"$(MODDABLE)/modules/data/text/decoder/manifest.json"
+	],
 	"modules": {
 		"moddablue/ancs/client": "./ANCSClient"
 	}

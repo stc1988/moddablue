@@ -5,7 +5,7 @@
 	},
 	"platforms": {
 		"esp32/*": {
-			"include": ["$(MODDABLE)/modules/io/ble/server/manifest.json"],
+			"include": ["$(MODDABLE)/modules/embedded/io/bluetoothle/peripheral"],
 			"modules": {
 				"moddablue/codex-controller": "./HIDCodexControllerServer",
 				"moddablue/codex-controller/server": "./HIDCodexControllerServer",

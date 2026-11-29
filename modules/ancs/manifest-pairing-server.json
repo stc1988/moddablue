@@ -1,5 +1,5 @@
 {
-	"include": ["$(MODDABLE)/modules/io/ble/server/manifest.json"],
+	"include": ["$(MODDABLE)/modules/embedded/io/bluetoothle/peripheral"],
 	"modules": {
 		"moddablue/ancs/pairing-server": "./ANCSPairingServer"
 	}

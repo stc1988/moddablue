@@ -35,6 +35,16 @@ independently. See each example's README for hardware requirements, usage, and l
 
 ## Getting Started
 
+Use Moddable SDK 10.1.1 or later, with `MODDABLE` pointing to that SDK checkout and its host build tools on `PATH`.
+Rebuild the host tools after updating the SDK. ESP32 builds also require the ESP-IDF environment supported by that SDK.
+See the SDK's [Getting Started guide](https://github.com/Moddable-OpenSource/moddable/blob/public/documentation/Moddable%20SDK%20-%20Getting%20Started.md)
+for installation instructions.
+
+The project's `@moddable/typings` dependency starts at 10.1.1. Its base TypeScript configuration supplies the ES2025
+language target and bundler module resolution; the project adds its own import aliases and checking options.
+Example manifests use the SDK's default TypeScript target and the current BLE and HTTP module paths.
+Use `npm ci` to install the versions recorded in the lockfile.
+
 ### AMS media player in the simulator
 
 ```sh

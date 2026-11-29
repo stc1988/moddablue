@@ -20,14 +20,6 @@
 			"$(MODDABLE)/examples/assets/fonts/OpenSans-Semibold-16"
 		]
 	},
-	"typescript": {
-		"tsconfig": {
-			"compilerOptions": {
-				"lib": ["es2024", "esnext.disposable"],
-				"target": "ES2024"
-			}
-		}
-	},
 	"platforms": {
 		"sim": {
 			"modules": {

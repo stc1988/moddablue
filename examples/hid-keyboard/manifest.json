@@ -23,14 +23,6 @@
 			"$(MODDABLE)/examples/assets/fonts/Roboto-Regular-18"
 		]
 	},
-	"typescript": {
-		"tsconfig": {
-			"compilerOptions": {
-				"lib": ["es2024", "esnext.disposable"],
-				"target": "ES2024"
-			}
-		}
-	},
 	"platforms": {
 		"sim": {
 			"modules": {
