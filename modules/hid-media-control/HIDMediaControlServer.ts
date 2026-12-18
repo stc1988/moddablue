@@ -341,7 +341,7 @@ class HIDMediaControlServer {
 						},
 						{
 							uuid: "2a4c",
-							properties: GATTServer.properties.writeWithOutResponse | GATTServer.properties.writeEncrypted,
+							properties: GATTServer.properties.writeWithoutResponse | GATTServer.properties.writeEncrypted,
 							onWrite(value: ArrayBuffer, connection: MediaControlConnection) {
 								const command = new Uint8Array(value);
 								if (command.byteLength !== 1 || (command[0] !== 0 && command[0] !== 1)) {

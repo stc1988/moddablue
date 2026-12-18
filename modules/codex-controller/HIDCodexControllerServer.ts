@@ -498,7 +498,7 @@ class HIDCodexControllerServer implements CodexControllerService {
 			properties:
 				GATTServer.properties.readEncrypted |
 				GATTServer.properties.writeEncrypted |
-				GATTServer.properties.writeWithOutResponse,
+				GATTServer.properties.writeWithoutResponse,
 			onRead() {
 				return emptyVendorReport;
 			},
@@ -607,12 +607,12 @@ class HIDCodexControllerServer implements CodexControllerService {
 						},
 						{
 							uuid: "2a4c",
-							properties: GATTServer.properties.writeWithOutResponse,
+							properties: GATTServer.properties.writeWithoutResponse,
 							onWrite() {},
 						},
 						{
 							uuid: "2a4e",
-							properties: GATTServer.properties.read | GATTServer.properties.writeWithOutResponse,
+							properties: GATTServer.properties.read | GATTServer.properties.writeWithoutResponse,
 							onRead() {
 								return protocolMode;
 							},

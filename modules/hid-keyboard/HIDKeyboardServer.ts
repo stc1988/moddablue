@@ -588,7 +588,7 @@ class HIDKeyboardServer {
 						{
 							// HID Control Point: host suspend/resume signal.
 							uuid: "2a4c",
-							properties: GATTServer.properties.writeWithOutResponse | GATTServer.properties.writeEncrypted,
+							properties: GATTServer.properties.writeWithoutResponse | GATTServer.properties.writeEncrypted,
 							onWrite() {
 								// HID Control Point: host may suspend/resume the device. This example keeps no power state.
 							},
@@ -598,7 +598,7 @@ class HIDKeyboardServer {
 							uuid: "2a4e",
 							properties:
 								GATTServer.properties.readEncrypted |
-								GATTServer.properties.writeWithOutResponse |
+								GATTServer.properties.writeWithoutResponse |
 								GATTServer.properties.writeEncrypted,
 							onRead() {
 								return keyboard.#protocolMode;
@@ -614,7 +614,7 @@ class HIDKeyboardServer {
 							uuid: "2a4d",
 							properties:
 								GATTServer.properties.readEncrypted |
-								GATTServer.properties.writeWithOutResponse |
+								GATTServer.properties.writeWithoutResponse |
 								GATTServer.properties.writeEncrypted,
 							onRead() {
 								return keyboard.#outputReport;
@@ -637,7 +637,7 @@ class HIDKeyboardServer {
 							uuid: "2a32",
 							properties:
 								GATTServer.properties.readEncrypted |
-								GATTServer.properties.writeWithOutResponse |
+								GATTServer.properties.writeWithoutResponse |
 								GATTServer.properties.writeEncrypted,
 							onRead() {
 								return keyboard.#outputReport;
