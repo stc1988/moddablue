@@ -4,6 +4,7 @@
 		"$(MODDABLE)/modules/data/text/decoder/manifest.json"
 	],
 	"modules": {
+		"moddablue/ams/internal/state": "./AMSState",
 		"moddablue/ams": "./AMSClient",
 		"moddablue/ams/client": "./AMSClient"
 	}

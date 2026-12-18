@@ -7,6 +7,8 @@
 		"esp32/*": {
 			"include": ["$(MODDABLE)/modules/embedded/io/bluetoothle/peripheral"],
 			"modules": {
+				"moddablue/codex-controller/internal/protocol": "./CodexProtocol",
+				"moddablue/codex-controller/internal/framing": "./CodexFraming",
 				"moddablue/codex-controller": "./HIDCodexControllerServer",
 				"moddablue/codex-controller/server": "./HIDCodexControllerServer",
 				"moddablue/hid/codex-controller-server": "./HIDCodexControllerServer"

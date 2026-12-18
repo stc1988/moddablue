@@ -1,4 +1,14 @@
 import { GATTClient } from "embedded:io/bluetoothle/central";
+import {
+	type AMSState,
+	applyPlayerAttribute,
+	applyTrackAttribute,
+	ENTITY_ID,
+	ENTITY_UPDATE_FLAGS,
+	PLAYER_ATTRIBUTE_ID,
+	shouldReadFullTrackAttribute,
+	TRACK_ATTRIBUTE_ID,
+} from "moddablue/ams/internal/state";
 import TextDecoder from "text/decoder";
 import Timer from "timer";
 
@@ -46,29 +56,6 @@ const AMS_CHARACTERISTIC_UUIDS = Object.freeze(
 	REQUIRED_AMS_CHARACTERISTICS.map((characteristic) => characteristic.uuid),
 );
 
-const ENTITY_ID = Object.freeze({
-	PLAYER: 0,
-	QUEUE: 1,
-	TRACK: 2,
-});
-
-const ENTITY_UPDATE_FLAGS = Object.freeze({
-	TRUNCATED: 1 << 0,
-});
-
-const TRACK_ATTRIBUTE_ID = Object.freeze({
-	ARTIST: 0,
-	ALBUM: 1,
-	TITLE: 2,
-	DURATION: 3,
-});
-
-const PLAYER_ATTRIBUTE_ID = Object.freeze({
-	NAME: 0,
-	PLAYBACK_INFO: 1,
-	VOLUME: 2,
-});
-
 const utf8Decoder = new TextDecoder();
 
 const RemoteCommandID = Object.freeze({
@@ -89,25 +76,6 @@ const RemoteCommandID = Object.freeze({
 });
 
 type RemoteCommand = (typeof RemoteCommandID)[keyof typeof RemoteCommandID];
-
-interface AMSState {
-	player: {
-		name?: string;
-		volume?: number;
-	};
-	playback: {
-		state?: number;
-		rate?: number;
-		elapsed?: number;
-	};
-	track: {
-		artist?: string;
-		album?: string;
-		title?: string;
-		duration?: number;
-	};
-	deviceName?: string;
-}
 
 interface AMSClientDelegate {
 	onAMSConnected?(address: unknown): void;
@@ -368,24 +336,11 @@ class AMSClient {
 			return;
 		}
 
-		if (PLAYER_ATTRIBUTE_ID.NAME === attributeID) {
-			this.#state.player.name = value;
-		} else if (PLAYER_ATTRIBUTE_ID.PLAYBACK_INFO === attributeID) {
-			const parts = value.split(",");
-			this.#state.playback.state = Number(parts[0]);
-			this.#state.playback.rate = Number(parts[1]);
-			this.#state.playback.elapsed = Number(parts[2]);
-		} else if (PLAYER_ATTRIBUTE_ID.VOLUME === attributeID) {
-			this.#state.player.volume = Number(value);
-		} else {
-			return;
-		}
-
-		this.delegate?.onAMSStateChanged?.(this.#state);
+		if (applyPlayerAttribute(this.#state, attributeID, value)) this.delegate?.onAMSStateChanged?.(this.#state);
 	}
 
 	#updateTrack(attributeID, value, flags, readFromAttribute = false) {
-		if (!readFromAttribute && this.#shouldReadFullTrackAttribute(attributeID, flags)) {
+		if (!readFromAttribute && shouldReadFullTrackAttribute(attributeID, flags)) {
 			trace(
 				`[ams/client] track ${trackAttributeName(attributeID)} notification ignored flags=${flags} value=${value}\n`,
 			);
@@ -406,22 +361,7 @@ class AMSClient {
 			return;
 		}
 
-		if (TRACK_ATTRIBUTE_ID.ARTIST === attributeID) this.#state.track.artist = value;
-		else if (TRACK_ATTRIBUTE_ID.ALBUM === attributeID) this.#state.track.album = value;
-		else if (TRACK_ATTRIBUTE_ID.TITLE === attributeID) this.#state.track.title = value;
-		else if (TRACK_ATTRIBUTE_ID.DURATION === attributeID) this.#state.track.duration = Number(value);
-		else return;
-
-		this.delegate?.onAMSStateChanged?.(this.#state);
-	}
-
-	#shouldReadFullTrackAttribute(attributeID, flags) {
-		if (flags & ENTITY_UPDATE_FLAGS.TRUNCATED) return true;
-		return (
-			TRACK_ATTRIBUTE_ID.ARTIST === attributeID ||
-			TRACK_ATTRIBUTE_ID.ALBUM === attributeID ||
-			TRACK_ATTRIBUTE_ID.TITLE === attributeID
-		);
+		if (applyTrackAttribute(this.#state, attributeID, value)) this.delegate?.onAMSStateChanged?.(this.#state);
 	}
 
 	#readEntityAttribute(entityID, attributeID, callback) {

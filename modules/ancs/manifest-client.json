@@ -4,6 +4,7 @@
 		"$(MODDABLE)/modules/data/text/decoder/manifest.json"
 	],
 	"modules": {
+		"moddablue/ancs/internal/protocol": "./ANCSProtocol",
 		"moddablue/ancs/client": "./ANCSClient"
 	}
 }

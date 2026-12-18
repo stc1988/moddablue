@@ -13,6 +13,12 @@
 		"noImplicitThis": false,
 		"strictNullChecks": false,
 		"paths": {
+			"moddablue/codex-controller/internal/protocol": ["./modules/codex-controller/CodexProtocol"],
+			"moddablue/codex-controller/internal/framing": ["./modules/codex-controller/CodexFraming"],
+			"moddablue/ancs/internal/protocol": ["./modules/ancs/ANCSProtocol"],
+			"moddablue/ams/internal/state": ["./modules/ams/AMSState"],
+			"moddablue/hid-media-control/internal/report": ["./modules/hid-media-control/MediaControlReport"],
+			"moddablue/hid-keyboard/internal/report": ["./modules/hid-keyboard/KeyboardReport"],
 			"MusicPlayerServiceProvider": ["./examples/ams-media-player/services/MockMusicPlayerService"],
 			"NetworkStatusProvider": ["./examples/ams-media-player/services/HostNetworkStatus"],
 			"NotificationServiceProvider": ["./examples/ancs-notifications/services/MockNotificationService"],

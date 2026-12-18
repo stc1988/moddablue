@@ -40,7 +40,7 @@ Rebuild the host tools after updating the SDK. ESP32 builds also require the ESP
 See the SDK's [Getting Started guide](https://github.com/Moddable-OpenSource/moddable/blob/public/documentation/Moddable%20SDK%20-%20Getting%20Started.md)
 for installation instructions.
 
-The project's `@moddable/typings` dependency starts at 10.1.1. Its base TypeScript configuration supplies the ES2025
+The project's `@moddable/typings` dependency starts at 10.5.0. Its base TypeScript configuration supplies the ES2025
 language target and bundler module resolution; the project adds its own import aliases and checking options.
 Example manifests use the SDK's default TypeScript target and the current BLE and HTTP module paths.
 Use `npm ci` to install the versions recorded in the lockfile.
@@ -105,6 +105,42 @@ npm run build:codex:m5atom-s3r
 ```
 
 ## Development
+
+The BLE clients and servers manage connections, GATT subscriptions, timers, and callbacks. The following internal
+modules handle protocol data independently of the BLE transport.
+
+| Internal module                                                       | Responsibility                                                                              |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| [AMSState](modules/ams/AMSState.ts)                                   | Apply player and track attributes and decide when to request full values.                   |
+| [ANCSProtocol](modules/ancs/ANCSProtocol.ts)                          | Encode requests, accumulate response fragments, and parse notifications and app attributes. |
+| [KeyboardReport](modules/hid-keyboard/KeyboardReport.ts)              | Map US keyboard characters to key codes and encode keyboard reports.                        |
+| [MediaControlReport](modules/hid-media-control/MediaControlReport.ts) | Validate consumer usages and encode media reports.                                          |
+| [CodexFraming](modules/codex-controller/CodexFraming.ts)              | Encode report chunks, enforce receive limits, and find complete JSON messages.              |
+| [CodexProtocol](modules/codex-controller/CodexProtocol.ts)            | Validate keys, convert host state, and construct RPC responses.                             |
+
+Paths containing `/internal/` are implementation details. Applications should use the imports listed in the module READMEs.
+
+### Tests and checks
+
+Run the hardware-independent tests with Node.js (verified with 22.12.0) after `npm ci`:
+
+```sh
+npm test
+```
+
+The default command runs both suites. You can also run them separately.
+
+- `npm run test:unit` checks AMS state updates, ANCS packets, HID reports, and Codex framing and protocol rules.
+  These tests load the TypeScript modules directly without BLE, timer, or XS substitutes.
+- `npm run test:integration` exercises the client and server APIs and the notification example with in-memory GATT
+  and timer substitutes. Pairing, radio behavior, and real-time scheduling require hardware testing.
+
+To run the notification model assertions on the XS engine as well, put the Moddable SDK's `xst` host tool on
+`PATH` and run the following command. It compiles the model and test into `dist/xs/` and exits nonzero on failure.
+
+```sh
+npm run test:xs
+```
 
 Run repository-wide static checks:
 

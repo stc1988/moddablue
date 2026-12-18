@@ -1,6 +1,7 @@
 {
 	"include": ["$(MODDABLE)/modules/embedded/io/bluetoothle/peripheral"],
 	"modules": {
+		"moddablue/hid-keyboard/internal/report": "./KeyboardReport",
 		"moddablue/hid-keyboard": "./HIDKeyboardServer",
 		"moddablue/hid-keyboard/server": "./HIDKeyboardServer",
 		"moddablue/hid/keyboard-server": "./HIDKeyboardServer"

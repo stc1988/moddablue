@@ -1,6 +1,7 @@
 {
 	"include": ["$(MODDABLE)/modules/embedded/io/bluetoothle/peripheral"],
 	"modules": {
+		"moddablue/hid-media-control/internal/report": "./MediaControlReport",
 		"moddablue/hid-media-control": "./HIDMediaControlServer",
 		"moddablue/hid-media-control/server": "./HIDMediaControlServer",
 		"moddablue/hid/media-control-server": "./HIDMediaControlServer"

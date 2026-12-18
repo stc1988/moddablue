@@ -1,4 +1,5 @@
 import { GATTServer } from "embedded:io/bluetoothle/peripheral";
+import { createMediaReport } from "moddablue/hid-media-control/internal/report";
 import Timer from "timer";
 
 const DEFAULT_DEVICE_NAME = "BLE Media Control";
@@ -15,7 +16,6 @@ const AD_FLAG_GENERAL_DISCOVERABLE = 0x02;
 const AD_FLAG_BLE_ONLY = 0x04;
 const AD_TYPE_APPEARANCE = 0x19;
 const REMOTE_CONTROL_APPEARANCE = Uint8Array.of(0x80, 0x01);
-const MAX_CONSUMER_CONTROL_USAGE = 0x03ff;
 
 type MediaControlCharacteristic = object;
 
@@ -447,10 +447,7 @@ class HIDMediaControlServer {
 	}
 
 	pressUsage(usage: ConsumerControlUsage): boolean {
-		if (!Number.isInteger(usage) || usage < 0 || usage > MAX_CONSUMER_CONTROL_USAGE) {
-			throw new RangeError(`usage must be an integer from 0 through ${MAX_CONSUMER_CONTROL_USAGE}.`);
-		}
-		return this.#sendReport(Uint8Array.of(usage & 0xff, usage >> 8));
+		return this.#sendReport(createMediaReport(usage));
 	}
 
 	releaseAll(): boolean {

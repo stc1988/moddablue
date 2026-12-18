@@ -1,4 +1,16 @@
 import { GATTClient } from "embedded:io/bluetoothle/central";
+import {
+	ActionID,
+	AppAttributeID,
+	makeActionRequest,
+	makeAppAttributeRequest,
+	makeNotificationAttributeRequest,
+	NotificationAttributeID,
+	parseAppAttributeResponse,
+	parseNotificationAttributeResponse,
+	parseNotificationSource,
+	ResponseAccumulator,
+} from "moddablue/ancs/internal/protocol";
 import TextDecoder from "text/decoder";
 
 type GATTCharacteristic = Parameters<GATTClient["subscribe"]>[0];
@@ -28,44 +40,13 @@ const CategoryID = Object.freeze({
 	location: 10,
 	entertainment: 11,
 });
-const NotificationAttributeID = Object.freeze({
-	appIdentifier: 0,
-	title: 1,
-	subtitle: 2,
-	message: 3,
-	messageSize: 4,
-	date: 5,
-	positiveActionLabel: 6,
-	negativeActionLabel: 7,
-});
-const ActionID = Object.freeze({ positive: 0, negative: 1 });
-const AppAttributeID = Object.freeze({ displayName: 0 });
+
 const ANCS_ERROR_DEFINITIONS = Object.freeze({
 	160: Object.freeze({ code: "unknownCommand", message: "ANCS command was not recognized" }),
 	161: Object.freeze({ code: "invalidCommand", message: "ANCS command was improperly formatted" }),
 	162: Object.freeze({ code: "invalidParameter", message: "ANCS command referenced an invalid object" }),
 	163: Object.freeze({ code: "actionFailed", message: "ANCS notification action failed" }),
 });
-const REQUESTED_ATTRIBUTES = Object.freeze([
-	[NotificationAttributeID.appIdentifier],
-	[NotificationAttributeID.title, 96],
-	[NotificationAttributeID.subtitle, 96],
-	[NotificationAttributeID.message, 384],
-	[NotificationAttributeID.messageSize],
-	[NotificationAttributeID.date],
-	[NotificationAttributeID.positiveActionLabel],
-	[NotificationAttributeID.negativeActionLabel],
-]);
-const ATTRIBUTE_NAMES = Object.freeze([
-	"appIdentifier",
-	"title",
-	"subtitle",
-	"message",
-	"messageSize",
-	"date",
-	"positiveActionLabel",
-	"negativeActionLabel",
-]);
 
 const decoder = new TextDecoder();
 
@@ -108,36 +89,6 @@ type ANCSCharacteristics = Partial<Record<ANCSCharacteristicName, GATTCharacteri
 type ActiveRequest =
 	| { type: "notification"; notification: ANCSNotification }
 	| { type: "app"; appIdentifier: string; notification: ANCSNotification };
-
-class ResponseAccumulator {
-	#bytes;
-	length = 0;
-
-	constructor(initialCapacity) {
-		this.#bytes = new Uint8Array(initialCapacity);
-	}
-
-	append(fragment) {
-		const required = this.length + fragment.length;
-		if (required > this.#bytes.length) {
-			let capacity = this.#bytes.length;
-			while (capacity < required) capacity *= 2;
-			const bytes = new Uint8Array(capacity);
-			bytes.set(this.#bytes.subarray(0, this.length));
-			this.#bytes = bytes;
-		}
-		this.#bytes.set(fragment, this.length);
-		this.length = required;
-	}
-
-	clear() {
-		this.length = 0;
-	}
-
-	view() {
-		return this.#bytes.subarray(0, this.length);
-	}
-}
 
 class ANCSClient {
 	declare delegate: ANCSClientDelegate;
@@ -199,11 +150,8 @@ class ANCSClient {
 		const controlPoint = this.#characteristics.controlPoint;
 		if (!this.#gatt || !controlPoint) return false;
 		const actionID = typeof action === "string" ? ActionID[action] : action;
-		if (actionID !== ActionID.positive && actionID !== ActionID.negative) return false;
-		const packet = new Uint8Array(6);
-		packet[0] = 2;
-		writeUID(packet, 1, uid);
-		packet[5] = actionID;
+		const packet = makeActionRequest(uid, actionID);
+		if (!packet) return false;
 		this.#gatt.write(controlPoint, packet, { response: true }, (error) => {
 			if (error) this.delegate?.onANCSError?.(normalizeControlPointError(error));
 		});
@@ -271,14 +219,8 @@ class ANCSClient {
 	}
 
 	#handleNotificationSource(bytes) {
-		if (bytes.length < 8) return;
-		const notification = {
-			event: bytes[0],
-			flags: bytes[1],
-			category: bytes[2],
-			categoryCount: bytes[3],
-			uid: readUID(bytes, 4),
-		};
+		const notification = parseNotificationSource(bytes);
+		if (!notification) return;
 		if (notification.event === EventID.removed) {
 			this.delegate?.onANCSNotificationRemoved?.(notification);
 			return;
@@ -308,7 +250,7 @@ class ANCSClient {
 	}
 
 	#handleNotificationAttributeResponse() {
-		const parsed = parseNotificationAttributeResponse(this.#response.view(), REQUESTED_ATTRIBUTES.length);
+		const parsed = parseNotificationAttributeResponse(this.#response.view(), decoder);
 		if (!parsed) return;
 		const notification = this.#activeRequest.notification;
 		if (parsed.uid !== notification.uid) {
@@ -335,7 +277,7 @@ class ANCSClient {
 		this.#response.clear();
 		this.#gatt.write(
 			this.#characteristics.controlPoint,
-			makeAppAttributeRequest(appIdentifier),
+			makeAppAttributeRequest(new Uint8Array(ArrayBuffer.fromString(appIdentifier))),
 			{ response: true },
 			(error) => {
 				if (!error) return;
@@ -347,7 +289,7 @@ class ANCSClient {
 	}
 
 	#handleAppAttributeResponse() {
-		const parsed = parseAppAttributeResponse(this.#response.view());
+		const parsed = parseAppAttributeResponse(this.#response.view(), decoder);
 		if (!parsed) return;
 		if (this.#activeRequest?.type !== "app") return;
 		const { appIdentifier, notification } = this.#activeRequest;
@@ -381,65 +323,6 @@ class ANCSClient {
 	}
 }
 
-function makeNotificationAttributeRequest(uid) {
-	let length = 5;
-	for (const attribute of REQUESTED_ATTRIBUTES) length += attribute.length === 2 ? 3 : 1;
-	const packet = new Uint8Array(length);
-	packet[0] = 0;
-	writeUID(packet, 1, uid);
-	let offset = 5;
-	for (const [id, maximumLength] of REQUESTED_ATTRIBUTES) {
-		packet[offset++] = id;
-		if (maximumLength !== undefined) {
-			packet[offset++] = maximumLength & 0xff;
-			packet[offset++] = maximumLength >> 8;
-		}
-	}
-	return packet;
-}
-
-function makeAppAttributeRequest(appIdentifier) {
-	const identifier = new Uint8Array(ArrayBuffer.fromString(appIdentifier));
-	const packet = new Uint8Array(identifier.length + 3);
-	packet[0] = 1;
-	packet.set(identifier, 1);
-	packet[identifier.length + 1] = 0;
-	packet[identifier.length + 2] = AppAttributeID.displayName;
-	return packet;
-}
-
-function parseNotificationAttributeResponse(bytes, expectedCount) {
-	if (bytes.length < 5 || bytes[0] !== 0) return;
-	const attributes = {};
-	let offset = 5;
-	let count = 0;
-	while (count < expectedCount) {
-		if (offset + 3 > bytes.length) return;
-		const id = bytes[offset++];
-		const length = bytes[offset++] | (bytes[offset++] << 8);
-		if (offset + length > bytes.length) return;
-		if (ATTRIBUTE_NAMES[id]) attributes[ATTRIBUTE_NAMES[id]] = decoder.decode(bytes.subarray(offset, offset + length));
-		offset += length;
-		count++;
-	}
-	return { uid: readUID(bytes, 1), attributes };
-}
-
-function parseAppAttributeResponse(bytes) {
-	if (bytes.length < 2 || bytes[0] !== 1) return;
-	let offset = 1;
-	while (offset < bytes.length && bytes[offset] !== 0) offset++;
-	if (offset === bytes.length) return;
-	const appIdentifier = decoder.decode(bytes.subarray(1, offset));
-	offset++;
-	if (offset + 3 > bytes.length) return;
-	const id = bytes[offset++];
-	const length = bytes[offset++] | (bytes[offset++] << 8);
-	if (offset + length > bytes.length) return;
-	if (id !== AppAttributeID.displayName) return { appIdentifier, displayName: "" };
-	return { appIdentifier, displayName: decoder.decode(bytes.subarray(offset, offset + length)) };
-}
-
 function normalizeControlPointError(error: unknown) {
 	let status: number | undefined;
 	if (typeof error === "number") status = error;
@@ -458,17 +341,6 @@ function normalizeControlPointError(error: unknown) {
 	normalized.code = definition.code;
 	normalized.status = status;
 	return normalized;
-}
-
-function readUID(bytes, offset) {
-	return (bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24)) >>> 0;
-}
-
-function writeUID(bytes, offset, uid) {
-	bytes[offset] = uid;
-	bytes[offset + 1] = uid >> 8;
-	bytes[offset + 2] = uid >> 16;
-	bytes[offset + 3] = uid >> 24;
 }
 
 export type { ANCSAction, ANCSClientDelegate, ANCSClientOptions, ANCSNotification };

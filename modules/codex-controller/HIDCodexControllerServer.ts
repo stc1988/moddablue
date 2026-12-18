@@ -1,4 +1,22 @@
 import { GATTServer } from "embedded:io/bluetoothle/peripheral";
+import {
+	appendReport,
+	CHUNK_LENGTH,
+	makeReport,
+	REPORT_LENGTH,
+	takeMessage,
+} from "moddablue/codex-controller/internal/framing";
+import {
+	DEFAULT_FIRMWARE_REVISION,
+	isActionKey,
+	isAgentKey,
+	isEncoderStepKey,
+	isRecord,
+	makeResponse,
+	toAgentStatuses,
+	toAmbientStatus,
+	toFocusedApp,
+} from "moddablue/codex-controller/internal/protocol";
 import type {
 	ActionKey,
 	AgentKey,
@@ -19,7 +37,6 @@ const DEFAULT_DEVICE_NAME = "Vibe Watch #1";
 const DEFAULT_MANUFACTURER_NAME = "VibeWatch";
 const DEFAULT_MODEL_NUMBER = "VibeWatch";
 const DEFAULT_SERIAL_NUMBER = "0000000000000001";
-const DEFAULT_FIRMWARE_REVISION = "v1.0";
 const DEFAULT_VENDOR_ID_SOURCE = 0x01;
 const DEFAULT_VENDOR_ID = 0x303a;
 const DEFAULT_PRODUCT_ID = 0x8360;
@@ -29,10 +46,7 @@ const AD_FLAG_GENERAL_DISCOVERABLE = 0x02;
 const AD_FLAG_BLE_ONLY = 0x04;
 const AD_TYPE_APPEARANCE = 0x19;
 const KEYBOARD_APPEARANCE = Uint8Array.of(0xc1, 0x03);
-const JSON_RPC_CHANNEL = 2;
-const REPORT_LENGTH = 63;
-const CHUNK_LENGTH = 61;
-const MAXIMUM_MESSAGE_LENGTH = 2048;
+
 const NOTIFICATION_INTERVAL_MS = 12;
 
 type CodexCharacteristic = object;
@@ -284,130 +298,6 @@ function reportReference(reportId: number, reportType: 1 | 2 | 3) {
 
 function connectionLabel(connection: CodexConnection): string {
 	return connection.remoteAddress ?? "unknown";
-}
-
-function completeJSONMessageLength(bytes: number[]): number {
-	let depth = 0;
-	let escaped = false;
-	let inString = false;
-	for (let index = 0; index < bytes.length; index++) {
-		const byte = bytes[index];
-		if (inString) {
-			if (escaped) escaped = false;
-			else if (byte === 0x5c) escaped = true;
-			else if (byte === 0x22) inString = false;
-			continue;
-		}
-		if (byte === 0x22) inString = true;
-		else if (byte === 0x7b || byte === 0x5b) depth++;
-		else if (byte === 0x7d || byte === 0x5d) {
-			depth--;
-			if (depth === 0) return index + 1;
-		}
-	}
-	return 0;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return !!value && typeof value === "object" && !Array.isArray(value);
-}
-
-function isDecimalDigit(character: string): boolean {
-	return character >= "0" && character <= "9";
-}
-
-function isAgentKey(key: string): key is AgentKey {
-	return key.length === 4 && key.startsWith("AG0") && key[3] >= "0" && key[3] <= "5";
-}
-
-function isActionKey(key: string): key is ActionKey {
-	return key.length === 5 && key.startsWith("ACT") && isDecimalDigit(key[3]) && isDecimalDigit(key[4]);
-}
-
-function isEncoderStepKey(key: string): key is EncoderStepKey {
-	return key === HID_KEY.ENC_CW || key === HID_KEY.ENC_CC;
-}
-
-function optionalNumber(
-	source: Record<string, unknown>,
-	key: string,
-	minimum: number,
-	maximum: number,
-	integer = false,
-): number | undefined {
-	const value = source[key];
-	if (value === undefined) return undefined;
-	if (typeof value !== "number" || !Number.isFinite(value) || value < minimum || value > maximum) return undefined;
-	if (integer && !Number.isInteger(value)) return undefined;
-	return value;
-}
-
-function toLightingStatus(value: unknown): LightingStatus | undefined {
-	if (!isRecord(value)) return undefined;
-	const color = optionalNumber(value, "c", 0, 0xffffff, true);
-	const brightness = optionalNumber(value, "b", 0, 1);
-	const effect = optionalNumber(value, "e", LIGHTING_EFFECT.OFF, LIGHTING_EFFECT.SHALLOW_BREATH, true) as
-		| LightingEffect
-		| undefined;
-	const speed = optionalNumber(value, "s", 0, 1);
-	const magic = optionalNumber(value, "m", 0, 1);
-	if (
-		color === undefined &&
-		brightness === undefined &&
-		effect === undefined &&
-		speed === undefined &&
-		magic === undefined
-	) {
-		return undefined;
-	}
-	return {
-		...(color === undefined ? {} : { color }),
-		...(brightness === undefined ? {} : { brightness }),
-		...(effect === undefined ? {} : { effect }),
-		...(speed === undefined ? {} : { speed }),
-		...(magic === undefined ? {} : { magic }),
-	};
-}
-
-function toAgentStatus(value: unknown): AgentStatus | undefined {
-	if (!isRecord(value)) return undefined;
-	const id = optionalNumber(value, "id", 0, 5, true);
-	if (id === undefined) return undefined;
-	const lighting = toLightingStatus(value) ?? {};
-	const syncKeysBacklight = optionalNumber(value, "sk", 0, 1, true);
-	const syncAmbient = optionalNumber(value, "sa", 0, 1, true);
-	return {
-		key: `AG0${id}` as AgentKey,
-		...lighting,
-		...(syncKeysBacklight === undefined ? {} : { syncKeysBacklight: syncKeysBacklight === 1 }),
-		...(syncAmbient === undefined ? {} : { syncAmbient: syncAmbient === 1 }),
-	};
-}
-
-function toAgentStatuses(value: unknown): AgentStatus[] | undefined {
-	if (!Array.isArray(value)) return undefined;
-	const statuses: AgentStatus[] = [];
-	for (const item of value) {
-		const status = toAgentStatus(item);
-		if (status) statuses.push(status);
-	}
-	return statuses;
-}
-
-function toAmbientStatus(value: unknown): AmbientStatus | undefined {
-	if (!isRecord(value)) return undefined;
-	const ambient = toLightingStatus(value.ambient);
-	const keys = toLightingStatus(value.keys);
-	if (!ambient && !keys) return undefined;
-	return {
-		...(ambient ? { ambient } : {}),
-		...(keys ? { keys } : {}),
-	};
-}
-
-function toFocusedApp(value: unknown): string | undefined {
-	if (!isRecord(value) || typeof value.appName !== "string") return undefined;
-	return value.appName;
 }
 
 class HIDCodexControllerServer implements CodexControllerService {
@@ -845,11 +735,7 @@ class HIDCodexControllerServer implements CodexControllerService {
 			const characteristic = connection.vendorInput;
 			if (!characteristic) continue;
 			for (let offset = 0; offset < payload.length; offset += CHUNK_LENGTH) {
-				const length = Math.min(CHUNK_LENGTH, payload.length - offset);
-				const report = new Uint8Array(REPORT_LENGTH);
-				report[0] = JSON_RPC_CHANNEL;
-				report[1] = length;
-				report.set(payload.subarray(offset, offset + length), 2);
+				const report = makeReport(payload, offset);
 				this.#outbound.push({ connection, characteristic, report });
 				queued = true;
 			}
@@ -862,26 +748,12 @@ class HIDCodexControllerServer implements CodexControllerService {
 	}
 
 	#receiveReport(connection: CodexConnection, value: ArrayBuffer) {
-		const report = new Uint8Array(value);
-		if (report.length < 2 || report[0] !== JSON_RPC_CHANNEL) return;
-		const length = report[1];
-		if (length > CHUNK_LENGTH || length > report.length - 2) {
-			connection.receiveBytes = [];
-			return;
-		}
-		if (!connection.receiveBytes) connection.receiveBytes = [];
+		connection.receiveBytes ??= [];
 		const receiveBytes = connection.receiveBytes;
-		if (receiveBytes.length + length > MAXIMUM_MESSAGE_LENGTH) {
-			receiveBytes.length = 0;
-			return;
-		}
-		for (let index = 0; index < length; index++) receiveBytes.push(report[index + 2]);
-
+		if (!appendReport(receiveBytes, new Uint8Array(value))) return;
 		for (;;) {
-			while (receiveBytes.length && (receiveBytes[0] === 0x0d || receiveBytes[0] === 0x0a)) receiveBytes.shift();
-			const messageLength = completeJSONMessageLength(receiveBytes);
-			if (!messageLength) return;
-			const messageBytes = receiveBytes.splice(0, messageLength);
+			const messageBytes = takeMessage(receiveBytes);
+			if (!messageBytes) return;
 			const message = String.fromArrayBuffer(Uint8Array.from(messageBytes).buffer);
 			let request: unknown;
 			try {
@@ -890,13 +762,12 @@ class HIDCodexControllerServer implements CodexControllerService {
 				trace("[moddablue/hid/codex] discarded malformed RPC message\n");
 				continue;
 			}
-			if (!request || typeof request !== "object" || Array.isArray(request)) {
+			if (!isRecord(request)) {
 				trace("[moddablue/hid/codex] discarded non-object RPC message\n");
 				continue;
 			}
-			const rpc = request as Record<string, unknown>;
-			this.#traceRPC("received", rpc, message);
-			this.#dispatch(rpc);
+			this.#traceRPC("received", request, message);
+			this.#dispatch(request);
 		}
 	}
 
@@ -922,21 +793,8 @@ class HIDCodexControllerServer implements CodexControllerService {
 			}
 		}
 
-		const id = request.id ?? request.i;
-		if (id === undefined || !method) return;
-		let result: Record<string, unknown> = { ok: 1 };
-		if (method === "device.status") {
-			result = {
-				version: DEFAULT_FIRMWARE_REVISION,
-				profile_index: 0,
-				layer_index: 1,
-				battery: this.#batteryLevel,
-				is_charging: false,
-			};
-		} else if (method === "sys.version") {
-			result = { version: DEFAULT_FIRMWARE_REVISION };
-		}
-		this.#sendMessage({ id, method, result });
+		const response = makeResponse(request.id ?? request.i, method, this.#batteryLevel);
+		if (response) this.#sendMessage(response);
 	}
 
 	#startSender() {
