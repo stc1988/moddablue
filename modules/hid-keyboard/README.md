@@ -61,19 +61,19 @@ the input report for the current protocol mode. Delivery errors are asynchronous
 
 `new HIDKeyboardServer(options?)` accepts:
 
-| Option | Default | Description |
-| --- | --- | --- |
-| `autoAdvertise` | `true` | Start advertising when the GATT server is ready and resume after the last host disconnects. |
-| `deviceName` | `"BLE Keyboard"` | Advertised and GAP device name, limited to 29 UTF-8 bytes. |
-| `releaseDelayMs` | `20` | Delay before helpers send the empty key-release report. Must be a non-negative integer. |
-| `batteryLevel` | `100` | Initial battery percentage from 0 through 100. |
-| `manufacturerName` | `"Moddablue"` | Device Information manufacturer string. |
-| `modelNumber` | `"BLE HID Keyboard"` | Device Information model string. |
-| `firmwareRevision` | `"1.0.0"` | Device Information firmware string. |
-| `vendorIdSource` | `2` | PnP ID source: `1` for Bluetooth SIG or `2` for USB-IF. |
-| `vendorId` | `0x16c0` | 16-bit PnP vendor ID. |
-| `productId` | `0x05df` | 16-bit PnP product ID. |
-| `productVersion` | `0x0100` | 16-bit PnP product version. |
+| Option             | Default              | Description                                                                                 |
+| ------------------ | -------------------- | ------------------------------------------------------------------------------------------- |
+| `autoAdvertise`    | `true`               | Start advertising when the GATT server is ready and resume after the last host disconnects. |
+| `deviceName`       | `"BLE Keyboard"`     | Advertised and GAP device name, limited to 29 UTF-8 bytes.                                  |
+| `releaseDelayMs`   | `20`                 | Delay before helpers send the empty key-release report. Must be a non-negative integer.     |
+| `batteryLevel`     | `100`                | Initial battery percentage from 0 through 100.                                              |
+| `manufacturerName` | `"Moddablue"`        | Device Information manufacturer string.                                                     |
+| `modelNumber`      | `"BLE HID Keyboard"` | Device Information model string.                                                            |
+| `firmwareRevision` | `"1.0.0"`            | Device Information firmware string.                                                         |
+| `vendorIdSource`   | `2`                  | PnP ID source: `1` for Bluetooth SIG or `2` for USB-IF.                                     |
+| `vendorId`         | `0x16c0`             | 16-bit PnP vendor ID.                                                                       |
+| `productId`        | `0x05df`             | 16-bit PnP product ID.                                                                      |
+| `productVersion`   | `0x0100`             | 16-bit PnP product version.                                                                 |
 
 ## Sending keys
 

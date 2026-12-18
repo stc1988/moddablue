@@ -34,7 +34,7 @@
 	},
 	"markdown": {
 		"formatter": {
-			"enabled": false
+			"enabled": true
 		}
 	}
 }

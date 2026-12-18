@@ -20,18 +20,18 @@ Atom Chain Base (`TX=5`, `RX=6`).
 
 ## Controls
 
-| Hardware control | Codex input or feedback |
-| --- | --- |
-| AtomS3R button | Microphone hold (`ACT10` and `ACT11`) |
-| ByteButton 0 through 5 | `AG00` through `AG05` press and release |
-| ByteButton LEDs 0 through 5 | Agent color and brightness from `onAgentStatus`; non-black/non-white colors receive a 25% brightness boost |
-| M5Chain Buzzer | Plays E6 followed by C7 after one or more ByteButton agent LEDs successfully change to a non-black color; changes to black stay silent |
-| ByteButton 6 and 7 | `ACT06` and `ACT07` press and release; LED 6 stays green and LED 7 stays red at about 50% brightness |
-| M5Chain JoyStick | Four-direction radial input; right, down, left, and up use angles `0`, `0.25`, `0.5`, and `0.75` |
-| M5Chain JoyStick LED | Ambient color and brightness from `onAmbientStatus` |
-| M5Chain JoyStick push | `ACT08` press and release |
-| M5Chain Encoder rotation | `ENC_CW` and `ENC_CC` detents |
-| M5Chain Encoder push | `ENC_CLK` press and release |
+| Hardware control            | Codex input or feedback                                                                                                                |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| AtomS3R button              | Microphone hold (`ACT10` and `ACT11`)                                                                                                  |
+| ByteButton 0 through 5      | `AG00` through `AG05` press and release                                                                                                |
+| ByteButton LEDs 0 through 5 | Agent color and brightness from `onAgentStatus`; non-black/non-white colors receive a 25% brightness boost                             |
+| M5Chain Buzzer              | Plays E6 followed by C7 after one or more ByteButton agent LEDs successfully change to a non-black color; changes to black stay silent |
+| ByteButton 6 and 7          | `ACT06` and `ACT07` press and release; LED 6 stays green and LED 7 stays red at about 50% brightness                                   |
+| M5Chain JoyStick            | Four-direction radial input; right, down, left, and up use angles `0`, `0.25`, `0.5`, and `0.75`                                       |
+| M5Chain JoyStick LED        | Ambient color and brightness from `onAmbientStatus`                                                                                    |
+| M5Chain JoyStick push       | `ACT08` press and release                                                                                                              |
+| M5Chain Encoder rotation    | `ENC_CW` and `ENC_CC` detents                                                                                                          |
+| M5Chain Encoder push        | `ENC_CLK` press and release                                                                                                            |
 
 The joystick uses a 15% center dead zone and selects the axis with the greatest magnitude. Returning to the dead zone
 sends the radial center position. M5Chain key state is polled every 30 ms so press duration is preserved instead of

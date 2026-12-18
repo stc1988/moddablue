@@ -71,8 +71,8 @@ the service reachable for the lifetime of the session.
 
 `new ANCSService(delegate, options?)` accepts an optional delegate and one option:
 
-| Option | Default | Description |
-| --- | --- | --- |
+| Option       | Default           | Description                            |
+| ------------ | ----------------- | -------------------------------------- |
 | `deviceName` | `"Moddable ANCS"` | GAP Device Name exposed while pairing. |
 
 `start()` begins pairing and reports `"pairing"` through `onANCSStatus`. Calling it again after pairing or connection
@@ -100,16 +100,16 @@ status.
 
 All callbacks are optional:
 
-| Callback | When it runs |
-| --- | --- |
-| `onANCSStatus(status)` | High-level lifecycle changed. Current values are `"pairing"`, `"paired"`, and `"reconnecting"`. |
-| `onANCSConnected(address)` | The central transport is ready. Security, discovery, and subscriptions may still be pending. |
-| `onANCSReady()` | Security, required characteristic discovery, and Data Source and Notification Source subscriptions are ready. |
-| `onANCSNotification(notification)` | An added or modified notification and its requested attributes have been assembled. |
-| `onANCSNotificationRemoved(notification)` | A removal event was received. Only event metadata is available. |
-| `onANCSServiceChanged(change)` | The peer's GATT database changed. The service disconnects and schedules a reconnect after this callback. |
-| `onANCSSessionEnded()` | A previously ready session ended before reconnection. |
-| `onANCSError(error)` | Transport, discovery, subscription, response-validation, or Control Point work failed. |
+| Callback                                  | When it runs                                                                                                  |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `onANCSStatus(status)`                    | High-level lifecycle changed. Current values are `"pairing"`, `"paired"`, and `"reconnecting"`.               |
+| `onANCSConnected(address)`                | The central transport is ready. Security, discovery, and subscriptions may still be pending.                  |
+| `onANCSReady()`                           | Security, required characteristic discovery, and Data Source and Notification Source subscriptions are ready. |
+| `onANCSNotification(notification)`        | An added or modified notification and its requested attributes have been assembled.                           |
+| `onANCSNotificationRemoved(notification)` | A removal event was received. Only event metadata is available.                                               |
+| `onANCSServiceChanged(change)`            | The peer's GATT database changed. The service disconnects and schedules a reconnect after this callback.      |
+| `onANCSSessionEnded()`                    | A previously ready session ended before reconnection.                                                         |
+| `onANCSError(error)`                      | Transport, discovery, subscription, response-validation, or Control Point work failed.                        |
 
 `onANCSConnected` is not the readiness signal; applications should wait for `onANCSReady` before presenting the session
 as connected.
@@ -119,24 +119,24 @@ as connected.
 Added and modified notifications have the following fields. Attribute fields are optional because the iPhone can
 return an empty value or an error can interrupt retrieval.
 
-| Field | Type | Description |
-| --- | --- | --- |
-| `uid` | number | Unsigned notification identifier used by `performAction()`. |
-| `event` | number | `EventID.added` or `EventID.modified`. |
-| `flags` | number | Bit field composed from `EventFlag`. |
-| `category` | number | One of the `CategoryID` values. |
-| `categoryCount` | number | Number of active notifications in this category reported by iOS. |
-| `appIdentifier` | string | Bundle identifier supplied by ANCS. |
-| `appName` | string | Resolved display name, falling back to `appIdentifier`. |
-| `title` | string | Title, requested with a maximum of 96 bytes. |
-| `subtitle` | string | Subtitle, requested with a maximum of 96 bytes. |
-| `message` | string | Message, requested with a maximum of 384 bytes. |
-| `messageSize` | string | Message size exactly as encoded by ANCS. |
-| `date` | string | ANCS date string; the module does not parse it. |
-| `positiveActionLabel` | string | Host-provided positive-action label. |
-| `negativeActionLabel` | string | Host-provided negative-action label. |
-| `hasPositiveAction` | boolean | Whether `EventFlag.positiveAction` is present. |
-| `hasNegativeAction` | boolean | Whether `EventFlag.negativeAction` is present. |
+| Field                 | Type    | Description                                                      |
+| --------------------- | ------- | ---------------------------------------------------------------- |
+| `uid`                 | number  | Unsigned notification identifier used by `performAction()`.      |
+| `event`               | number  | `EventID.added` or `EventID.modified`.                           |
+| `flags`               | number  | Bit field composed from `EventFlag`.                             |
+| `category`            | number  | One of the `CategoryID` values.                                  |
+| `categoryCount`       | number  | Number of active notifications in this category reported by iOS. |
+| `appIdentifier`       | string  | Bundle identifier supplied by ANCS.                              |
+| `appName`             | string  | Resolved display name, falling back to `appIdentifier`.          |
+| `title`               | string  | Title, requested with a maximum of 96 bytes.                     |
+| `subtitle`            | string  | Subtitle, requested with a maximum of 96 bytes.                  |
+| `message`             | string  | Message, requested with a maximum of 384 bytes.                  |
+| `messageSize`         | string  | Message size exactly as encoded by ANCS.                         |
+| `date`                | string  | ANCS date string; the module does not parse it.                  |
+| `positiveActionLabel` | string  | Host-provided positive-action label.                             |
+| `negativeActionLabel` | string  | Host-provided negative-action label.                             |
+| `hasPositiveAction`   | boolean | Whether `EventFlag.positiveAction` is present.                   |
+| `hasNegativeAction`   | boolean | Whether `EventFlag.negativeAction` is present.                   |
 
 A removal callback receives `event`, `flags`, `category`, `categoryCount`, and `uid`; attributes are not fetched for a
 removed notification. `onANCSServiceChanged(change)` receives `{ startHandle, endHandle }`.

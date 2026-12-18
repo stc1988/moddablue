@@ -8,27 +8,27 @@ with iPhone.
 
 ## Modules
 
-| Module | Import | Description |
-| --- | --- | --- |
-| [`ams`](modules/ams/) | `moddablue/ams` | AMS GATT client and peripheral server for pairing |
-| [`ancs`](modules/ancs/) | `moddablue/ancs` | ANCS connection, notification retrieval, and notification actions |
-| [`hid-keyboard`](modules/hid-keyboard/) | `moddablue/hid-keyboard` | BLE HID keyboard peripheral |
-| [`hid-media-control`](modules/hid-media-control/) | `moddablue/hid-media-control` | BLE Consumer Control peripheral |
-| [`codex-controller`](modules/codex-controller/) | `moddablue/codex-controller` | Codex controller contract and BLE HID peripheral |
+| Module                                            | Import                        | Description                                                       |
+| ------------------------------------------------- | ----------------------------- | ----------------------------------------------------------------- |
+| [`ams`](modules/ams/)                             | `moddablue/ams`               | AMS GATT client and peripheral server for pairing                 |
+| [`ancs`](modules/ancs/)                           | `moddablue/ancs`              | ANCS connection, notification retrieval, and notification actions |
+| [`hid-keyboard`](modules/hid-keyboard/)           | `moddablue/hid-keyboard`      | BLE HID keyboard peripheral                                       |
+| [`hid-media-control`](modules/hid-media-control/) | `moddablue/hid-media-control` | BLE Consumer Control peripheral                                   |
+| [`codex-controller`](modules/codex-controller/)   | `moddablue/codex-controller`  | Codex controller contract and BLE HID peripheral                  |
 
 Each module has its own folder, README, and `manifest.json`, matching the corresponding example name. See each module
 README for its public imports and include example.
 
 ## Examples
 
-| Example | Service | Target | Description |
-| --- | --- | --- | --- |
-| [`ams-media-player`](examples/ams-media-player/) | Apple Media Service (AMS) | simulator / ESP32 | 240x320 Piu media player. The simulator uses a mock service. |
-| [`ancs-notifications`](examples/ancs-notifications/) | Apple Notification Center Service (ANCS) | simulator / ESP32 | 240x320 Piu notification viewer with mock data and dismissal actions. |
-| [`hid-keyboard`](examples/hid-keyboard/) | Human Interface Device (HID) | simulator / ESP32 | 320x240 touch keyboard with a mock service in the simulator and BLE HID on hardware. |
-| [`hid-media-control`](examples/hid-media-control/) | Human Interface Device (HID) | simulator / ESP32 | 320x240 radial touch remote for playback, track, and volume controls. |
-| [`codex-controller`](examples/codex-controller/) | Human Interface Device (HID) | simulator / ESP32 | 320x240 Codex task, action, and push-to-talk controller using ECMA-419 BLE. |
-| [`codex-controller-m5atom-s3r`](examples/codex-controller-m5atom-s3r/) | Human Interface Device (HID) | M5 AtomS3R | Physical Codex controller using Unit ByteButton, M5Chain JoyStick, and M5Chain Encoder. |
+| Example                                                                | Service                                  | Target            | Description                                                                             |
+| ---------------------------------------------------------------------- | ---------------------------------------- | ----------------- | --------------------------------------------------------------------------------------- |
+| [`ams-media-player`](examples/ams-media-player/)                       | Apple Media Service (AMS)                | simulator / ESP32 | 240x320 Piu media player. The simulator uses a mock service.                            |
+| [`ancs-notifications`](examples/ancs-notifications/)                   | Apple Notification Center Service (ANCS) | simulator / ESP32 | 240x320 Piu notification viewer with mock data and dismissal actions.                   |
+| [`hid-keyboard`](examples/hid-keyboard/)                               | Human Interface Device (HID)             | simulator / ESP32 | 320x240 touch keyboard with a mock service in the simulator and BLE HID on hardware.    |
+| [`hid-media-control`](examples/hid-media-control/)                     | Human Interface Device (HID)             | simulator / ESP32 | 320x240 radial touch remote for playback, track, and volume controls.                   |
+| [`codex-controller`](examples/codex-controller/)                       | Human Interface Device (HID)             | simulator / ESP32 | 320x240 Codex task, action, and push-to-talk controller using ECMA-419 BLE.             |
+| [`codex-controller-m5atom-s3r`](examples/codex-controller-m5atom-s3r/) | Human Interface Device (HID)             | M5 AtomS3R        | Physical Codex controller using Unit ByteButton, M5Chain JoyStick, and M5Chain Encoder. |
 
 Each example has its own `manifest.json`, includes reusable implementations from `modules/`, and can be built
 independently. See each example's README for hardware requirements, usage, and limitations.

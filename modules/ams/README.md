@@ -9,10 +9,7 @@ Include only the APIs the application uses:
 
 ```json
 {
-	"include": [
-		"../../modules/ams/manifest-client.json",
-		"../../modules/ams/manifest-pairing-server.json"
-	]
+	"include": ["../../modules/ams/manifest-client.json", "../../modules/ams/manifest-pairing-server.json"]
 }
 ```
 
@@ -43,8 +40,7 @@ import AMSPairingServer from "moddablue/ams/pairing-server";
 const delegate = {
 	onAMSConnected(address) {
 		trace(`AMS ready at ${address}\n`);
-		if (!client.remoteCommand(RemoteCommandID.PLAY))
-			trace("PLAY is not available yet or is not supported\n");
+		if (!client.remoteCommand(RemoteCommandID.PLAY)) trace("PLAY is not available yet or is not supported\n");
 	},
 	onAMSStateChanged(state) {
 		trace(`title=${state.track.title ?? "unknown"}\n`);
@@ -70,12 +66,12 @@ require a passkey UI.
 
 `new AMSPairingServer(options?)` starts advertising when its GATT server is ready. It accepts:
 
-| Option | Default | Description |
-| --- | --- | --- |
-| `deviceName` | `"AMS Client"` | GAP Device Name exposed by the pairing peripheral. |
-| `advertisedDeviceName` | `"AMS"` | Name placed in the pairing advertisement. |
-| `batteryLevel` | `100` | Static Battery Level value exposed during pairing. |
-| `onPaired(address)` | `undefined` | Called with the bonded peer address after the pairing connection disconnects. |
+| Option                 | Default        | Description                                                                   |
+| ---------------------- | -------------- | ----------------------------------------------------------------------------- |
+| `deviceName`           | `"AMS Client"` | GAP Device Name exposed by the pairing peripheral.                            |
+| `advertisedDeviceName` | `"AMS"`        | Name placed in the pairing advertisement.                                     |
+| `batteryLevel`         | `100`          | Static Battery Level value exposed during pairing.                            |
+| `onPaired(address)`    | `undefined`    | Called with the bonded peer address after the pairing connection disconnects. |
 
 The pairing server advertises the AMS solicitation UUID, bonds with the iPhone, stops advertising, disconnects, and then
 calls `onPaired(address)`. The current pairing-server API has no public restart or close method; create one instance for
@@ -103,15 +99,15 @@ failure is written to the debug trace and does not change the return value.
 
 `RemoteCommandID` contains:
 
-| Constant | Value | Constant | Value |
-| --- | ---: | --- | ---: |
-| `PLAY` | 0 | `PAUSE` | 1 |
-| `TOGGLE_PLAY_PAUSE` | 2 | `NEXT_TRACK` | 3 |
-| `PREVIOUS_TRACK` | 4 | `VOLUME_UP` | 5 |
-| `VOLUME_DOWN` | 6 | `ADVANCE_REPEAT_MODE` | 7 |
-| `ADVANCE_SHUFFLE_MODE` | 8 | `SKIP_FORWARD` | 9 |
-| `SKIP_BACKWARD` | 10 | `LIKE_TRACK` | 11 |
-| `DISLIKE_TRACK` | 12 | `BOOKMARK_TRACK` | 13 |
+| Constant               | Value | Constant              | Value |
+| ---------------------- | ----: | --------------------- | ----: |
+| `PLAY`                 |     0 | `PAUSE`               |     1 |
+| `TOGGLE_PLAY_PAUSE`    |     2 | `NEXT_TRACK`          |     3 |
+| `PREVIOUS_TRACK`       |     4 | `VOLUME_UP`           |     5 |
+| `VOLUME_DOWN`          |     6 | `ADVANCE_REPEAT_MODE` |     7 |
+| `ADVANCE_SHUFFLE_MODE` |     8 | `SKIP_FORWARD`        |     9 |
+| `SKIP_BACKWARD`        |    10 | `LIKE_TRACK`          |    11 |
+| `DISLIKE_TRACK`        |    12 | `BOOKMARK_TRACK`      |    13 |
 
 ### Read current state
 
@@ -176,10 +172,10 @@ the media player or app name, not the peer device name.
 
 ## Characteristics
 
-| Characteristic | UUID | Usage |
-| --- | --- | --- |
-| Remote Command | `9B3C81D8-57B1-4A8A-B8DF-0E56F7CA51C2` | Subscribe to receive the supported-command list, then write command IDs to control playback. |
-| Entity Update | `2F7CABCE-808D-411F-9A0C-BB92BA96C102` | Subscribe to player and track notifications, then write entity/attribute request lists to select updates. |
+| Characteristic   | UUID                                   | Usage                                                                                                                 |
+| ---------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Remote Command   | `9B3C81D8-57B1-4A8A-B8DF-0E56F7CA51C2` | Subscribe to receive the supported-command list, then write command IDs to control playback.                          |
+| Entity Update    | `2F7CABCE-808D-411F-9A0C-BB92BA96C102` | Subscribe to player and track notifications, then write entity/attribute request lists to select updates.             |
 | Entity Attribute | `C6B2F38C-23AB-46D8-A6AB-A3A870BBD5D7` | Do not subscribe. Write `{ entityID, attributeID }`, then read to retrieve complete text when an update is truncated. |
 
 The client requests a larger GATT MTU before security and discovery. Metadata longer than the negotiated payload may
@@ -189,12 +185,12 @@ still be partial because the current embedded BLE client API does not expose rep
 
 All callbacks are optional:
 
-| Callback | When it runs |
-| --- | --- |
-| `onAMSConnected(address)` | Security, required discovery, subscriptions, and entity-update selection are ready. |
+| Callback                       | When it runs                                                                                             |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `onAMSConnected(address)`      | Security, required discovery, subscriptions, and entity-update selection are ready.                      |
 | `onAMSDeviceNameChanged(name)` | The peer's GAP Device Name was read and decoded successfully. This can occur independently of readiness. |
-| `onAMSStateChanged(state)` | A recognized player, playback, or track field changed. Receives the live state object described above. |
-| `onAMSError(error)` | The transport failed, or required AMS discovery, subscription, or update selection failed. |
+| `onAMSStateChanged(state)`     | A recognized player, playback, or track field changed. Receives the live state object described above.   |
+| `onAMSError(error)`            | The transport failed, or required AMS discovery, subscription, or update selection failed.               |
 
 Failure to read the optional GAP Device Name is logged but does not invoke `onAMSError` or stop AMS discovery. Remote
 command write failures are also logged rather than forwarded to the delegate.

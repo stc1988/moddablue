@@ -19,19 +19,19 @@ through `AG05`.
 The default identity retains the values observed in the Vibe Watch reference firmware so that Codex recognizes the
 device as Codex Micro-compatible:
 
-| Field | Default |
-| --- | --- |
-| Device name | `Vibe Watch #1` |
-| Appearance | `0x03c1` (Keyboard) |
+| Field              | Default                           |
+| ------------------ | --------------------------------- |
+| Device name        | `Vibe Watch #1`                   |
+| Appearance         | `0x03c1` (Keyboard)               |
 | Advertised service | `0x1812` (Human Interface Device) |
-| Manufacturer | `VibeWatch` |
-| Model | `VibeWatch` |
-| Serial number | `0000000000000001` |
-| Firmware revision | `v1.0` |
-| PnP vendor source | `1` (Bluetooth SIG) |
-| Vendor ID | `0x303a` |
-| Product ID | `0x8360` |
-| Product version | `0x0001` |
+| Manufacturer       | `VibeWatch`                       |
+| Model              | `VibeWatch`                       |
+| Serial number      | `0000000000000001`                |
+| Firmware revision  | `v1.0`                            |
+| PnP vendor source  | `1` (Bluetooth SIG)               |
+| Vendor ID          | `0x303a`                          |
+| Product ID         | `0x8360`                          |
+| Product version    | `0x0001`                          |
 
 The server requests immediate Just Works encryption and bonding with no input/output capability. Battery reads and
 subscriptions, HID input reads and subscriptions, Vendor Input reads and subscriptions, Vendor Output reads and writes
@@ -45,14 +45,14 @@ changes.
 The peripheral provides GAP (`0x1800`), Device Information (`0x180a`), Battery (`0x180f`), and HID (`0x1812`) services.
 The HID Report Reference descriptor (`0x2908`) distinguishes the repeated Report characteristics (`0x2a4d`).
 
-| Report ID | Type | Value length | Purpose |
-| --- | --- | ---: | --- |
-| 1 | Input | 8 bytes | Keyboard report |
-| 2 | Input | 2 bytes | Consumer Control report |
-| 3 | Input | 5 bytes | Relative pointer report |
-| 6 | Input | 63 bytes | Device-to-Codex vendor messages; Codex subscribes to notifications |
-| 6 | Output | 63 bytes | Codex-to-device vendor messages; Codex writes reports |
-| 6 | Feature | 63 bytes | Compatibility feature report; no application behavior is assigned |
+| Report ID | Type    | Value length | Purpose                                                            |
+| --------- | ------- | -----------: | ------------------------------------------------------------------ |
+| 1         | Input   |      8 bytes | Keyboard report                                                    |
+| 2         | Input   |      2 bytes | Consumer Control report                                            |
+| 3         | Input   |      5 bytes | Relative pointer report                                            |
+| 6         | Input   |     63 bytes | Device-to-Codex vendor messages; Codex subscribes to notifications |
+| 6         | Output  |     63 bytes | Codex-to-device vendor messages; Codex writes reports              |
+| 6         | Feature |     63 bytes | Compatibility feature report; no application behavior is assigned  |
 
 Application messages use only Vendor Report ID 6. The standard keyboard, Consumer Control, and pointer input
 collections are present for Codex Micro report-map compatibility. Vendor Input supports encrypted read and notify;
@@ -65,11 +65,11 @@ The report map declares each Vendor Report value as 63 bytes. The device emits 6
 also accepts a shorter write when the declared payload fits in the received value. The HID Report ID is described by the
 Report Reference descriptor and is not included in the report value.
 
-| Offset | Size | Meaning |
-| ---: | ---: | --- |
-| 0 | 1 | Channel. `2` identifies a JSON message. Other channels are ignored. |
-| 1 | 1 | Payload length from `0` through `61`. |
-| 2 | 61 | UTF-8 payload bytes followed by zero padding. Only the declared payload length is significant. |
+| Offset | Size | Meaning                                                                                        |
+| -----: | ---: | ---------------------------------------------------------------------------------------------- |
+|      0 |    1 | Channel. `2` identifies a JSON message. Other channels are ignored.                            |
+|      1 |    1 | Payload length from `0` through `61`.                                                          |
+|      2 |   61 | UTF-8 payload bytes followed by zero padding. Only the declared payload length is significant. |
 
 For example, a one-report button press begins as follows:
 
@@ -93,11 +93,11 @@ JSON message being queued (`sending RPC message`) from each BLE notification com
 
 Inbound messages accept either the long field names or their compact equivalents:
 
-| Meaning | Long name | Compact name |
-| --- | --- | --- |
-| Method | `method` | `m` |
-| Parameters | `params` | `p` |
-| Request identifier | `id` | `i` |
+| Meaning            | Long name | Compact name |
+| ------------------ | --------- | ------------ |
+| Method             | `method`  | `m`          |
+| Parameters         | `params`  | `p`          |
+| Request identifier | `id`      | `i`          |
 
 Device-originated key events use compact names. Responses use `id`, `method`, and `result`.
 
@@ -113,22 +113,22 @@ Task, action, and encoder-press controls send a press and a release as separate 
 `0` when released. Encoder rotation is a one-shot event with `act: 2`; it does not send a separate release.
 
 ```json
-{"m":"v.oai.hid","p":{"k":"AG00","act":1}}
+{ "m": "v.oai.hid", "p": { "k": "AG00", "act": 1 } }
 ```
 
-| Key values | Meaning |
-| --- | --- |
-| `AG00` through `AG05` | Select task slots 1 through 6. |
-| `ACT00` through `ACT99` | Invoke a Codex action. |
-| `ACT10` and `ACT11` | Paired hold-to-talk controls. |
-| `ENC_CLK` | Encoder press. |
-| `ENC_CW` | Encoder clockwise detent. |
-| `ENC_CC` | Encoder counter-clockwise detent. |
+| Key values              | Meaning                           |
+| ----------------------- | --------------------------------- |
+| `AG00` through `AG05`   | Select task slots 1 through 6.    |
+| `ACT00` through `ACT99` | Invoke a Codex action.            |
+| `ACT10` and `ACT11`     | Paired hold-to-talk controls.     |
+| `ENC_CLK`               | Encoder press.                    |
+| `ENC_CW`                | Encoder clockwise detent.         |
+| `ENC_CC`                | Encoder counter-clockwise detent. |
 
 Joystick positions use normalized angle and distance values:
 
 ```json
-{"m":"v.oai.rad","p":{"a":0.5,"d":1}}
+{ "m": "v.oai.rad", "p": { "a": 0.5, "d": 1 } }
 ```
 
 Angles increase clockwise in screen coordinates: right is `0`, down is `0.25`, left is `0.5`, and up is `0.75`.
@@ -138,24 +138,24 @@ Distance `1` is full travel and distance `0` returns the joystick to center, whe
 
 Messages without an `id` are notifications and do not produce a response.
 
-| Method | Parameters |
-| --- | --- |
-| `v.oai.thstatus` | Array of agent-state objects |
-| `v.oai.rgbcfg` | Object containing `ambient`, `keys`, or both |
-| `host.focused_app` | Object containing `appName` |
+| Method             | Parameters                                   |
+| ------------------ | -------------------------------------------- |
+| `v.oai.thstatus`   | Array of agent-state objects                 |
+| `v.oai.rgbcfg`     | Object containing `ambient`, `keys`, or both |
+| `host.focused_app` | Object containing `appName`                  |
 
 An agent-state object has the following fields:
 
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `id` | integer | Zero-based agent slot, normally `0` through `5`. |
-| `c` | integer | RGB color encoded as `0xRRGGBB`. |
-| `b` | number | Brightness multiplier. |
-| `e` | integer | Effect identifier. |
-| `s` | number | Effect speed. |
-| `m` | number | Magic-effect parameter. |
-| `sk` | integer | Whether key backlighting is synchronized, encoded as `0` or `1`. |
-| `sa` | integer | Whether ambient lighting is synchronized, encoded as `0` or `1`. |
+| Field | Type    | Meaning                                                          |
+| ----- | ------- | ---------------------------------------------------------------- |
+| `id`  | integer | Zero-based agent slot, normally `0` through `5`.                 |
+| `c`   | integer | RGB color encoded as `0xRRGGBB`.                                 |
+| `b`   | number  | Brightness multiplier.                                           |
+| `e`   | integer | Effect identifier.                                               |
+| `s`   | number  | Effect speed.                                                    |
+| `m`   | number  | Magic-effect parameter.                                          |
+| `sk`  | integer | Whether key backlighting is synchronized, encoded as `0` or `1`. |
+| `sa`  | integer | Whether ambient lighting is synchronized, encoded as `0` or `1`. |
 
 The server accepts agent IDs from `0` through `5`, integer colors from `0x000000` through `0xffffff`, integer effects
 from `0` through `6`, and `b`, `s`, and `m` values from `0` through `1`. An agent object without a valid `id` is
@@ -181,11 +181,11 @@ Example agent, ambient, and focused-application notifications:
 A message containing both an identifier and a method is treated as a request. The device applies any recognized
 notification behavior first, then returns a response on Vendor Input Report ID 6.
 
-| Request method | `result` payload |
-| --- | --- |
-| `device.status` | `version`, `profile_index`, `layer_index`, `battery`, and `is_charging` |
-| `sys.version` | `version` |
-| Any other method | `{"ok":1}` |
+| Request method   | `result` payload                                                        |
+| ---------------- | ----------------------------------------------------------------------- |
+| `device.status`  | `version`, `profile_index`, `layer_index`, `battery`, and `is_charging` |
+| `sys.version`    | `version`                                                               |
+| Any other method | `{"ok":1}`                                                              |
 
 ```json
 {"id":7,"method":"device.status"}
