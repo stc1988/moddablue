@@ -1,0 +1,30 @@
+#include "xsmc.h"
+#include "host/ble_hs.h"
+#include "host/ble_gap.h"
+#include <stdio.h>
+
+// Use the same validated peripheral connection handle as the SDK's central adapter.
+extern uint16_t xs_ble_server_get_conn_handle(xsMachine *the, xsSlot *slot);
+
+void xs_camera_connection_interval(xsMachine *the)
+{
+	xsSlot peer = xsArg(0);
+	uint16_t handle = xs_ble_server_get_conn_handle(the, &peer);
+	struct ble_gap_conn_desc connection;
+	if (ble_gap_conn_find(handle, &connection))
+		return;
+
+	int request = xsmcTest(xsArg(1));
+	printf("M12 BLE %s: interval=%u us latency=%u\n", request ? "initial" : "current",
+		(unsigned)connection.conn_itvl * 1250, (unsigned)connection.conn_latency);
+	if (!request || !connection.sec_state.encrypted || connection.conn_itvl <= 12)
+		return;
+
+	const struct ble_gap_upd_params params = {
+		.itvl_min = 12, .itvl_max = 12, // 15 ms in 1.25 ms units
+		.latency = 0,
+		.supervision_timeout = 400, // 4 seconds in 10 ms units
+	};
+	int result = ble_gap_update_params(handle, &params);
+	printf("M12 BLE request 15 ms: status=%d\n", result);
+}

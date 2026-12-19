@@ -10,6 +10,7 @@ with iPhone.
 
 | Module                                            | Import                        | Description                                                       |
 | ------------------------------------------------- | ----------------------------- | ----------------------------------------------------------------- |
+| [`camera`](modules/camera/)                       | `moddablue/camera`            | Encrypted shutter writes and JPEG delivery over BLE               |
 | [`ams`](modules/ams/)                             | `moddablue/ams`               | AMS GATT client and peripheral server for pairing                 |
 | [`ancs`](modules/ancs/)                           | `moddablue/ancs`              | ANCS connection, notification retrieval, and notification actions |
 | [`hid-keyboard`](modules/hid-keyboard/)           | `moddablue/hid-keyboard`      | BLE HID keyboard peripheral                                       |
@@ -23,6 +24,7 @@ README for its public imports and include example.
 
 | Example                                                                | Service                                  | Target            | Description                                                                             |
 | ---------------------------------------------------------------------- | ---------------------------------------- | ----------------- | --------------------------------------------------------------------------------------- |
+| [`camera-m5atom-s3r-m12`](examples/camera-m5atom-s3r-m12/)             | Custom BLE Camera                        | AtomS3R-M12       | Capture JPEG stills from a Web Bluetooth viewer.                                        |
 | [`ams-media-player`](examples/ams-media-player/)                       | Apple Media Service (AMS)                | simulator / ESP32 | 240x320 Piu media player. The simulator uses a mock service.                            |
 | [`ancs-notifications`](examples/ancs-notifications/)                   | Apple Notification Center Service (ANCS) | simulator / ESP32 | 240x320 Piu notification viewer with mock data and dismissal actions.                   |
 | [`hid-keyboard`](examples/hid-keyboard/)                               | Human Interface Device (HID)             | simulator / ESP32 | 320x240 touch keyboard with a mock service in the simulator and BLE HID on hardware.    |

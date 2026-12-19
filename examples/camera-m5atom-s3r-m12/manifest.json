@@ -1,0 +1,10 @@
+{
+	"include": [
+		"$(MODDABLE)/examples/manifest_base.json",
+		"$(COMMODETTO)/manifest_bitmap.json",
+		"$(EMBEDDED)/io/image/in/camera",
+		"../../modules/camera"
+	],
+	"defines": { "camera": { "jpeg_quality": 28 } },
+	"modules": { "*": "./main" }
+}

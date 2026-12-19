@@ -1,0 +1,4 @@
+{
+	"include": ["$(EMBEDDED)/io/bluetoothle/peripheral"],
+	"modules": { "moddablue/camera": "./CameraServer", "moddablue/camera/protocol": "./protocol" }
+}

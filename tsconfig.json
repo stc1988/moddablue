@@ -13,6 +13,8 @@
 		"noImplicitThis": false,
 		"strictNullChecks": false,
 		"paths": {
+			"moddablue/camera": ["./modules/camera/CameraServer"],
+			"moddablue/camera/protocol": ["./modules/camera/protocol"],
 			"moddablue/codex-controller/internal/protocol": ["./modules/codex-controller/CodexProtocol"],
 			"moddablue/codex-controller/internal/framing": ["./modules/codex-controller/CodexFraming"],
 			"moddablue/ancs/internal/protocol": ["./modules/ancs/ANCSProtocol"],
