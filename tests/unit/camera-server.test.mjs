@@ -388,3 +388,101 @@ test("Notify pauses after four packets and cancels delayed sends on disconnect",
 	assert.equal(packets, 17);
 	assert.equal(closed, 2);
 });
+
+test("continuous JPEG bounds outstanding frames, wraps IDs and releases on stop", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const server = new CameraServer();
+	const options = globalThis.cameraOptions;
+	Reflect.deleteProperty(globalThis, "cameraOptions");
+	const [command, image, , , , live] = options.services.find((entry) => entry.uuid === service).characteristics;
+	options.stopAdvertising = () => {};
+	const ids = [];
+	let closed = 0;
+	const peer = {
+		maximumWrite: 244,
+		notify(channel, value, done) {
+			assert.equal(channel, live);
+			ids.push(value[0]);
+			done(0);
+		},
+	};
+	options.onConnect(peer);
+	image.onSubscribe(peer);
+	live.onSubscribe(peer);
+	const write = (...bytes) => command.onWrite(Uint8Array.of(...bytes).buffer, peer);
+	const offer = () =>
+		server.offer(
+			Object.assign(new ArrayBuffer(5), {
+				close() {
+					closed++;
+				},
+			}),
+		);
+	write(0, 2, 255);
+	for (let i = 0; i < 4; i++) {
+		offer();
+		t.mock.timers.tick(30);
+	}
+	assert.deepEqual(ids, [255, 1, 2]);
+	write(0, 4);
+	offer();
+	write(0, 3);
+	t.mock.timers.tick(100);
+	offer();
+	assert.equal(closed, 6);
+	assert.deepEqual(ids, [255, 1, 2, 3]);
+	write(0, 2, 7);
+	t.mock.timers.tick(5000);
+	offer();
+	assert.equal(ids.length, 4);
+});
+
+test("continuous JPEG prepares only one frame and ignores completion after stop", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const server = new CameraServer();
+	const options = globalThis.cameraOptions;
+	Reflect.deleteProperty(globalThis, "cameraOptions");
+	const [command, image, , , , live] = options.services.find((entry) => entry.uuid === service).characteristics;
+	options.stopAdvertising = () => {};
+	const packets = [];
+	let done;
+	const peer = {
+		maximumWrite: 244,
+		notify(channel, value, callback) {
+			assert.equal(channel, live);
+			packets.push([value[0], value[5]]);
+			done = callback;
+		},
+	};
+	options.onConnect(peer);
+	image.onSubscribe(peer);
+	live.onSubscribe(peer);
+	const write = (...bytes) => command.onWrite(Uint8Array.of(...bytes).buffer, peer);
+	let closed = 0;
+	const offer = (n) =>
+		server.offer(
+			Object.assign(Uint8Array.of(n).buffer, {
+				close() {
+					closed++;
+					new Uint8Array(this).fill(0);
+				},
+			}),
+		);
+	write(0, 2, 1);
+	offer(10);
+	offer(20);
+	offer(30);
+	assert.equal(closed, 2);
+	done(0);
+	t.mock.timers.tick(30);
+	assert.deepEqual(packets, [
+		[1, 10],
+		[2, 20],
+	]);
+	offer(40);
+	write(0, 3);
+	done(0);
+	t.mock.timers.tick(100);
+	assert.equal(closed, 4);
+	assert.equal(packets.length, 2);
+});

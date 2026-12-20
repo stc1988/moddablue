@@ -20,6 +20,7 @@ export default class CameraServer {
 	#output;
 	#liveOutput;
 	#job;
+	#stream;
 	#server;
 	#intervalTimer;
 	#intervalMs = 30;
@@ -73,8 +74,22 @@ export default class CameraServer {
 									log?.("shutter ignored: Image not subscribed");
 									return;
 								}
-								// Reserved ID zero carries metadata for clients with a cached two-characteristic service.
+								// ID zero carries control commands.
 								const bytes = new Uint8Array(buffer);
+								if (bytes[0] === 0 && bytes[1] !== 1) {
+									if (bytes.length === 3 && bytes[1] === 2 && bytes[2] && owner.#liveOutput) {
+										owner.#cancel();
+										owner.#stream = { next: bytes[2], credits: 3 };
+										owner.#advance();
+									} else if (bytes.length === 2 && owner.#stream) {
+										if (bytes[1] === 3) owner.#cancel();
+										if (bytes[1] === 4) {
+											owner.#stream.credits = Math.min(3, owner.#stream.credits + 2);
+											if (!owner.#job.id) owner.#advance();
+										}
+									}
+									return;
+								}
 								if (bytes[0] === 0 && bytes[1] === 1) {
 									owner.#cancel();
 									if (bytes.length > 2) settings.write(bytes.slice(1).buffer);
@@ -188,9 +203,37 @@ export default class CameraServer {
 		});
 	}
 
+	#advance() {
+		const stream = this.#stream;
+		this.#release();
+		const id = stream.credits ? stream.next : 0;
+		this.#job = { id, live: true, started: Time.ticks, timeout: Timer.set(() => this.#cancel(), 5000) };
+		if (!id) return;
+		stream.credits--;
+		stream.next = (id % 255) + 1;
+		if (stream.pending) {
+			const bytes = stream.pending;
+			stream.pending = undefined;
+			this.#job.frame = bytes.buffer;
+			this.#send(bytes);
+		}
+	}
+
 	offer(frame, encode = undefined) {
 		const job = this.#job;
-		if (!job?.id || job.frame) {
+		const stream = this.#stream;
+		if (job?.frame && stream?.credits && !stream.pending) {
+			// Never retain a second camera buffer while the first is on the wire.
+			try {
+				const data = encode ? encode(frame) : frame;
+				if (data?.byteLength && data.byteLength <= 65535)
+					stream.pending = encode ? new Uint8Array(data) : new Uint8Array(data).slice();
+			} finally {
+				frame.close();
+			}
+			return;
+		}
+		if (!job?.id || job.frame || job.idle) {
 			frame.close();
 			return;
 		}
@@ -224,6 +267,16 @@ export default class CameraServer {
 			if (this.#job !== job) return;
 			if (error || offset === bytes.length) {
 				const end = Time.ticks;
+				if (!error && this.#stream) {
+					job.frame?.close?.();
+					job.frame = undefined;
+					job.idle = true;
+					job.resume = Timer.set(() => {
+						job.resume = undefined;
+						this.#advance();
+					}, this.#intervalMs);
+					return;
+				}
 				this.#cancel();
 				if (error) this.#log?.(`send failed id=${job.id} offset=${offset} error=${error}`);
 				if (!error && job.id && this.#log) {
@@ -259,6 +312,10 @@ export default class CameraServer {
 	}
 
 	#cancel() {
+		this.#stream = undefined;
+		this.#release();
+	}
+	#release() {
 		if (!this.#job) return;
 		Timer.clear(this.#job.timeout);
 		if (this.#job.resume) Timer.clear(this.#job.resume);

@@ -56,17 +56,21 @@ export function createControls(select) {
 			field.current = value;
 		}
 	}
-	async function load(camera, service, active, request) {
+	async function load(camera, service, active, request, stage = (_label) => {}) {
 		let fallback;
 		try {
 			let config, limits;
 			try {
 				const caps = await camera.getCharacteristic(service.replace("0100", "0103"));
+				if (!active()) return;
 				config = await camera.getCharacteristic(service.replace("0100", "0104"));
 				if (!caps || !config) throw new DOMException("設定項目なし", "NotFoundError");
+				if (!active()) return;
+				stage("画質範囲の読み取り（暗号化）");
 				limits = records(await caps.readValue(), 3);
 			} catch (error) {
 				if (!active() || error.name !== "NotFoundError") throw error;
+				stage("互換設定の取得");
 				fallback = await request();
 				limits = records(fallback.limits, 3);
 				config = {
@@ -78,6 +82,8 @@ export function createControls(select) {
 					},
 				};
 			}
+			if (!active()) return;
+			stage("画質の現在値の読み取り");
 			const values = records(await config.readValue(), 2);
 			if (!active()) return;
 			characteristic = config;
@@ -135,5 +141,10 @@ export function createControls(select) {
 			if (changes.some(({ field, value }) => field.current !== value)) throw new Error("設定値が一致しません");
 		})();
 	}
-	return { clear, load, apply };
+	return {
+		clear,
+		load,
+		apply,
+		changed: () => fields.some(({ input, current }) => !input.disabled && input.valueAsNumber !== current),
+	};
 }

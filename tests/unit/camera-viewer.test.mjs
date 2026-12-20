@@ -32,6 +32,10 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	const command = {
 		async writeValueWithResponse(bytes) {
 			if (bytes[0] === 0) {
+				if (bytes[1] !== 1) {
+					fast.push([...bytes]);
+					return;
+				}
 				if (!cached) return;
 				if (bytes.length > 2) assert.deepEqual([...bytes], [0, 1, 1, 254]);
 				const payload = Uint8Array.of(1, 1, 64, 1, 240, 0, 4, 1, 1, 253, 3, 1, 1, bytes[3] ?? 0);
@@ -289,5 +293,78 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	assert.equal(shoot.disabled, false);
 	assert.match(ui.p.textContent, /再起動/);
 	assert.deepEqual(writes.slice(-2), [16, 17]);
+	ui["#mode"].value = "mjpeg";
+	await live.onclick();
+	assert.deepEqual(fast.at(-1), [0, 2, 18]);
+	for (const id of [18, 19]) {
+		await deliver(id, 0);
+		await deliver(id, 15);
+	}
+	assert.match(ui.p.textContent, /MJPEG/);
+	assert.deepEqual(fast.at(-1), [0, 4]);
+	await live.onclick();
+	assert.deepEqual(fast.at(-1), [0, 3]);
+	await deliver(20, 0);
+	assert.equal(ui["#frame-id"].textContent, "19");
+	await live.onclick();
+	const first = fast.at(-1)[2];
+	config.readValue = async () => new DataView(Uint8Array.of(1, 1, current[2], 2, 0, 3, 0).buffer);
+	ui["#brightness"].value = "-2";
+	await deliver(first, 0);
+	await deliver(first, 15);
+	assert.deepEqual(fast.at(-2), [0, 3]);
+	assert.equal(fast.at(-1)[1], 2);
+	assert.equal(ui["#brightness-reported"].textContent, "-2");
+	const next = fast.at(-1)[2];
+	let release;
+	globalThis.Image.prototype.decode = () =>
+		new Promise((resolve) => {
+			release = resolve;
+		});
+	await deliver(next, 0);
+	const slow = deliver(next, 15);
+	for (const n of [next + 1, next + 2]) {
+		await deliver(n, 0);
+		await deliver(n, 15);
+	}
+	globalThis.Image.prototype.decode = async () => {};
+	release();
+	await slow;
+	assert.equal(ui["#frame-id"].textContent, String(next + 2));
+	assert.match(ui.p.textContent, /欠落 1/);
+	t.mock.timers.tick(3000);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(ui["#mode"].value, "pull");
+	assert.equal(fast.at(-1)[1], 1);
+	live.onclick();
 	await ui["#connect"].onclick();
+
+	const read = limits.readValue;
+	let resolveRead;
+	limits.readValue = () =>
+		new Promise((resolve) => {
+			resolveRead = resolve;
+		});
+	const blocked = ui["#connect"].onclick();
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(ui["#connect"].textContent, "キャンセル");
+	assert.match(ui.p.textContent, /画質範囲/);
+	t.mock.timers.tick(15000);
+	assert.match(ui.p.textContent, /画質範囲.*応答がありません/);
+	assert.equal(ui["#connect"].disabled, false);
+	assert.equal(shoot.disabled, true);
+	limits.readValue = read;
+	await ui["#connect"].onclick();
+	resolveRead(await read());
+	await blocked;
+	t.mock.timers.tick(15000);
+	assert.match(ui.p.textContent, /接続済み/);
+	assert.equal(shoot.disabled, false);
+	await ui["#connect"].onclick();
+	navigator.bluetooth.requestDevice = async () => {
+		throw new DOMException("User cancelled the requestDevice() chooser.", "NotFoundError");
+	};
+	await ui["#connect"].onclick();
+	assert.match(ui.p.textContent, /選択されませんでした/);
+	assert.equal(ui["#connect"].disabled, false);
 });

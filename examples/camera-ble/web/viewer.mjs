@@ -12,6 +12,7 @@ const connect = select("#connect"),
 	photo = select("img"),
 	save = select("a");
 const controls = createControls(select);
+const mode = select("#mode");
 const liveMode = select("#live-mode");
 
 let device,
@@ -52,6 +53,8 @@ function finish(message) {
 	clearTimeout(firstPacketTimer);
 	clearTimeout(timer);
 	stream = undefined;
+	mode.disabled = !liveOutput;
+	if (!liveOutput) mode.value = "pull";
 	live.textContent = "ライブ開始";
 	live.setAttribute("aria-pressed", "false");
 	live.disabled = !shutter;
@@ -60,7 +63,11 @@ function finish(message) {
 	shoot.disabled = !shutter;
 }
 
+let connection;
 function disconnect(event) {
+	clearTimeout(connection?.timeout);
+	connection = undefined;
+	connect.disabled = false;
 	const interrupted = event?.type === "gattserverdisconnected";
 	const received = receiver?.offset ?? 0;
 	const frames = stream?.frames ?? 0;
@@ -94,37 +101,59 @@ if (!navigator.bluetooth) {
 connect.onclick = async () => {
 	if (device) return disconnect();
 	connect.disabled = true;
+	const attempt = { timeout: undefined };
+	connection = attempt;
+	const active = () => connection === attempt;
+	const stage = (label) => {
+		if (!active()) return;
+		status.textContent = `${label}…`;
+		clearTimeout(attempt.timeout);
+		attempt.timeout = setTimeout(() => {
+			if (!active()) return;
+			disconnect();
+			status.textContent = `${label}で応答がありません。ペアリングを確認し、再接続してください。`;
+		}, 15000);
+	};
 	status.textContent = "接続中です。ペアリングの確認が出たら許可してください。";
 	try {
 		device = await navigator.bluetooth.requestDevice({ filters: [{ services: [service] }] });
 		const current = device;
+		connect.disabled = false;
+		connect.textContent = "キャンセル";
+		stage("BLE 接続");
 		current.addEventListener("gattserverdisconnected", disconnect);
 		const server = await current.gatt.connect();
+		if (!active()) return;
 		const camera = await server.getPrimaryService(service);
+		if (!active()) return;
 		const command = await camera.getCharacteristic(service.replace("0100", "0101"));
+		if (!active()) return;
 		const data = await camera.getCharacteristic(service.replace("0100", "0102"));
-		status.textContent = "画像の受信を準備中…";
+		if (!active()) return;
+		stage("画像通知の購読");
 		await data.startNotifications();
-		if (current !== device) return;
-		status.textContent = "対応する画質項目を確認中…";
+		if (!active()) return;
+		stage("画質項目の探索");
 		const reported = await controls.load(
 			camera,
 			service,
-			() => current === device,
+			active,
 			async (bytes) => {
 				try {
 					return await snapshot(command, data, bytes);
 				} catch (error) {
 					// Only retry discovery. Never replay a configuration write.
-					if (bytes || current !== device || error.message !== "設定応答がありません") throw error;
-					status.textContent = "設定応答がないため画像の受信を再開しています…";
+					if (bytes || !active() || error.message !== "設定応答がありません") throw error;
+					stage("画像通知の再購読");
 					await resubscribe(data);
-					if (current !== device) throw error;
+					if (!active()) throw error;
 					return snapshot(command, data);
 				}
 			},
+			stage,
 		);
-		if (current !== device) return;
+		if (!active()) return;
+		stage("画像形式の取得");
 		let format = "";
 		let width = 0,
 			height = 0;
@@ -140,54 +169,64 @@ connect.onclick = async () => {
 		} catch {
 			// Older firmware has no image information characteristic.
 		}
-		if (current !== device) return;
+		if (!active()) return;
 		if (save.hidden && width && height) sizePreview(width, height);
 		select("#format").textContent = format;
 		select("#reported-format").textContent = format || "取得できません";
 		select("h1").textContent = current.name || "BLE Camera";
+		stage("ライブ通知の探索");
 		let channel;
 		try {
 			channel = await camera.getCharacteristic(service.replace("0100", "0106"));
 			if (!channel) throw new DOMException("Live Image", "NotFoundError");
-			if (current === device) {
+			if (active()) {
+				stage("ライブ通知の購読");
 				await channel.startNotifications();
-				if (current !== device) return;
+				if (!active()) return;
 				liveOutput = channel;
 				liveOutput.addEventListener("characteristicvaluechanged", receive);
 				liveMode.textContent = "Notify";
 			}
 		} catch (error) {
-			if (current !== device) return;
+			if (!active()) return;
 			liveMode.textContent = channel
 				? `Indicate（Notify 購読失敗 · ${error.name}）`
 				: error.name === "NotFoundError"
 					? "Indicate（Live Image 未検出）"
 					: `Indicate（探索失敗 · ${error.name}）`;
 		}
-		if (current !== device) return;
+		if (!active()) return;
+		clearTimeout(attempt.timeout);
 		output = data;
 		output.addEventListener("characteristicvaluechanged", receive);
 		shutter = command;
 		connect.textContent = "切断";
 		finish("接続済み · 「撮影」または「ライブ開始」を押してください。");
 	} catch (error) {
+		if (!active()) return;
+		const cancelled = !device && error.name === "NotFoundError";
 		disconnect();
+		if (cancelled) {
+			status.textContent = "カメラが選択されませんでした。「接続」を押し、一覧からカメラを選んでください。";
+			return;
+		}
 		status.textContent = `接続できませんでした。 ${error.message}`;
-	} finally {
-		connect.disabled = false;
 	}
 };
 
 live.onclick = () => {
 	if (stream) {
 		progress.value = 0;
+		if (stream.push) return endPush(stream);
 		finish("ライブ停止 · 撮影できます。");
 		return;
 	}
 	if (liveOutput) liveMode.textContent = "Notify";
 	stream = { start: performance.now(), frames: 0, notify: !!liveOutput, failures: 0, dropped: 0 };
+	mode.disabled = true;
 	live.textContent = "停止";
 	live.setAttribute("aria-pressed", "true");
+	if (liveOutput && mode.value === "mjpeg") return startPush(stream);
 	capture();
 };
 
@@ -269,16 +308,110 @@ function filename(date) {
 	return `camera-${day}-${time}-${pad(date.getMilliseconds(), 3)}.jpg`;
 }
 
+function watchPush(session) {
+	clearTimeout(timer);
+	timer = setTimeout(() => {
+		session.dropped++;
+		void endPush(session, "fallback");
+	}, 3000);
+}
+
+function startPush(session) {
+	shoot.disabled = true;
+	status.textContent = "MJPEG 配信を開始しています…";
+	liveMode.textContent = "MJPEG · Notify";
+	const push = { count: 0, writing: Promise.resolve(), ready: false };
+	session.push = push;
+	push.writing = push.writing
+		.then(async () => {
+			await controls.apply();
+			if (stream !== session || session.push !== push || push.stopping) return;
+			id = (id % 255) + 1;
+			receiver = new Receiver(id);
+			receiver.sentAt = performance.now();
+			push.ready = true;
+			await shutter.writeValueWithResponse(Uint8Array.of(0, 2, id));
+			if (session.push === push && stream === session && !push.stopping) watchPush(session);
+		})
+		.catch((error) => {
+			if (stream === session && !push.stopping) finish(`配信開始に失敗しました。${error.message}`);
+		});
+	return push.writing;
+}
+
+async function endPush(session, action = "stop") {
+	const push = session.push;
+	if (!push || push.stopping) return;
+	push.stopping = true;
+	clearTimeout(timer);
+	receiver = undefined;
+	live.disabled = true;
+	try {
+		await push.writing;
+		if (stream !== session) return;
+		if (push.ready) await shutter.writeValueWithResponse(Uint8Array.of(0, 3));
+		if (stream !== session) return;
+		session.push = undefined;
+		live.disabled = false;
+		// Skip IDs that may already be queued by the peripheral.
+		id = ((id + 2) % 255) + 1;
+		if (action === "restart") return startPush(session);
+		progress.value = 0;
+		if (action === "fallback") {
+			liveMode.textContent = "Notify（MJPEG から切替 · 1枚ずつ）";
+			mode.value = "pull";
+			return capture();
+		}
+		finish("ライブ停止 · 撮影できます。");
+	} catch (error) {
+		if (stream === session) finish(`配信停止に失敗しました。${error.message}`);
+	}
+}
+
+async function queuePreview(session, push, frameData) {
+	if (push.decoding) {
+		if (push.latest) session.dropped++;
+		push.latest = frameData;
+		return;
+	}
+	push.decoding = true;
+	while (frameData && stream === session && session.push === push && !push.stopping) {
+		push.latest = undefined;
+		await display(frameData, push);
+		frameData = push.latest;
+	}
+	push.decoding = false;
+}
+
+function advancePush(session, push, frameData) {
+	if (controls.changed()) return endPush(session, "restart");
+	id = (id % 255) + 1;
+	receiver = new Receiver(id);
+	receiver.sentAt = performance.now();
+	if (++push.count % 2 === 0) {
+		push.writing = push.writing
+			.then(() => {
+				if (stream === session && !push.stopping) return shutter.writeValueWithResponse(Uint8Array.of(0, 4));
+			})
+			.catch(() => {
+				if (stream === session && !push.stopping) void endPush(session, "fallback");
+			});
+	}
+	return queuePreview(session, push, frameData);
+}
+
 async function receive(event) {
 	const request = receiver;
 	if (!request) return;
-	let url;
+	const push = stream?.push;
+	if (push && (!push.ready || push.stopping)) return;
 	try {
 		const view = event.target.value;
 		if (view.byteLength && view.getUint8(0) !== request.id) return;
 		const bytes = request.push(view);
 		clearTimeout(firstPacketTimer);
-		if (stream?.notify) {
+		if (push) watchPush(stream);
+		else if (stream?.notify) {
 			clearTimeout(timer);
 			if (!bytes) timer = setTimeout(() => dropFrame(request), 3000);
 		}
@@ -286,13 +419,27 @@ async function receive(event) {
 		if (!stream?.frames) status.textContent = `画像を受信中 · ${request.offset} / ${request.bytes.length} bytes`;
 		progress.value = request.offset / request.bytes.length;
 		if (!bytes) return;
-		const receivedAt = new Date(Date.now());
-		const received = performance.now();
+		const frameData = { request, bytes, receivedAt: new Date(Date.now()), received: performance.now() };
+		if (push) return advancePush(stream, push, frameData);
+		return display(frameData);
+	} catch (error) {
+		if (push) {
+			stream.dropped++;
+			return endPush(stream, "fallback");
+		}
+		if (stream?.notify) return dropFrame(request);
+		if (request === receiver) finish(`${error.message}。もう一度撮影してください。`);
+	}
+}
+
+async function display({ request, bytes, receivedAt, received }, push = undefined) {
+	let url;
+	try {
 		url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
 		const preview = new Image();
 		preview.src = url;
 		await preview.decode();
-		if (request !== receiver) return;
+		if (push ? stream?.push !== push || push.stopping : request !== receiver) return;
 		select("#frame-id").textContent = String(request.id);
 		select("#receive-time").textContent = `${Math.round(received - request.sentAt)} ms`;
 		select("#decode-time").textContent = `${(performance.now() - received).toFixed(1)} ms`;
@@ -307,15 +454,22 @@ async function receive(event) {
 		select("#last-frame").textContent =
 			`${preview.naturalWidth} × ${preview.naturalHeight} · ${bytes.length.toLocaleString("ja-JP")} B`;
 		if (stream) {
-			clearTimeout(timer);
+			if (!push) clearTimeout(timer);
 			stream.frames++;
 			stream.failures = 0;
 			const fps = (1000 * stream.frames) / (performance.now() - stream.start);
-			status.textContent = `ライブ · ${stream.notify ? "Notify" : "Indicate"} · 欠落 ${stream.dropped} 枚 · 平均 ${fps.toFixed(2)} fps · ${stream.frames} 枚 · ${bytes.length} bytes`;
-			return capture();
+			status.textContent = `ライブ · ${push ? "MJPEG · Notify" : stream.notify ? "Notify" : "Indicate"} · 欠落 ${stream.dropped} 枚 · 平均 ${fps.toFixed(2)} fps · ${stream.frames} 枚 · ${bytes.length} bytes`;
+			if (!push) return capture();
+			return;
 		}
 		finish(`受信完了 · ${preview.naturalWidth} × ${preview.naturalHeight} · ${bytes.length} bytes`);
 	} catch (error) {
+		if (push) {
+			if (stream?.push !== push || push.stopping) return;
+			stream.dropped++;
+			if (++stream.failures >= 3) void endPush(stream, "fallback");
+			return;
+		}
 		if (stream?.notify) return dropFrame(request);
 		if (request === receiver) finish(`${error.message}。もう一度撮影してください。`);
 	} finally {

@@ -7,7 +7,7 @@ Include this directory after the Moddable base manifest on ESP32. Import the def
 Call `server.offer(frame)` for every disposable JPEG buffer from the camera. Ownership transfers to the
 server. It closes unused frames immediately and releases the selected frame after transfer or cancellation.
 For raw sensors, call `server.offer(frame, encode)`. The synchronous encoder runs only when
-a photo is pending. It returns a JPEG ArrayBuffer of 1–65535 bytes. An empty, missing or oversized
+a photo is pending or continuous mode has room for one prepared JPEG. It returns a JPEG ArrayBuffer of 1–65535 bytes. An empty, missing or oversized
 result leaves the request pending for the next frame until timeout. The server closes the raw
 frame immediately after encoding, including when the encoder throws.
 See the [BLE Camera application guide and sequence diagrams](../../examples/camera-ble/README.md) and [firmware example](../../examples/camera-ble/main.js).
@@ -17,7 +17,7 @@ See the [BLE Camera application guide and sequence diagrams](../../examples/came
 Pass these optional constructor settings to support a different JPEG camera.
 
 - Optional `log(message)` receives advertising, connection, encryption, capabilities read, fallback metadata, ignored shutter requests, send failures and disconnect events.
-  After the last successful send callback it also reports the frame ID, JPEG bytes,
+  For individually requested images, after the last successful send callback it also reports the frame ID, JPEG bytes,
   pre-transfer overhead including frame wait (`wait_ms`), cumulative encoder time (`encode_ms`,
   or `sensor` for JPEG input), time from packet preparation through the last callback (`ble_ms`),
   and time from shutter acceptance through the last callback (`total_ms`). Cancelled transfers and
@@ -84,6 +84,26 @@ one-byte requests for the rest of the live session after three consecutive failu
 Reassemble contiguous bytes from offset zero to the declared length. Ignore other request IDs.
 Unsubscribe, disconnect, transmission error, invalid frame length (outside 1–65535 bytes) or a
 60-second deadline cancels the transfer without an error packet. Retry with a new ID.
+
+### Continuous JPEG (MJPEG over BLE)
+
+Keep both subscriptions active. These encrypted Shutter writes use the existing Live Image
+packet layout, without HTTP multipart headers. Each frame is an independent JPEG.
+
+| Bytes             | Effect                                                                                                                       |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `[0, 2, firstID]` | Replace the active request, starting at ID 1–255 with permission to send three frames. IDs increment and wrap from 255 to 1. |
+| `[0, 4]`          | After every two complete frames, grant two more frames. Unused credits are capped at three.                                  |
+| `[0, 3]`          | Stop continuous mode and discard any prepared frame.                                                                         |
+
+A frame consumes one credit when scheduled. The server can prepare one more JPEG during
+transmission if credit remains. It releases the extra camera buffer immediately and waits
+one connection interval between frames. Each scheduled frame and each wait for credit
+has a five-second deadline. Subscription loss, a replacement capture, a metadata request,
+a send error or disconnect also cancels the stream. Stop before writing settings and
+restart with a fresh ID. Ignore late packets after stopping. The viewer falls back to
+individual requests after three seconds without matching data, a reassembly error,
+a credit write failure or three consecutive decode errors.
 
 ### Cached service compatibility
 

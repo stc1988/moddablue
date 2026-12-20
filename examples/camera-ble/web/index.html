@@ -14,7 +14,7 @@ main>div{min-width:0}
 .preview{margin:14px 0;overflow:auto;max-height:70vh;container-type:inline-size}
 figure{box-sizing:content-box;width:320px;max-width:calc((100cqw - 2px) * var(--zoom,1));margin:0 auto;background:#05090d;border:1px solid #30404b;border-radius:16px;aspect-ratio:4/3;display:grid;place-items:center;overflow:hidden}
 img{width:100%;height:auto;min-width:0}
-button,a{font:inherit;color:inherit;background:#243039;border:none;border-radius:24px;padding:11px 20px;cursor:pointer;text-decoration:none}
+button,a,select{font:inherit;color:inherit;background:#243039;border:none;border-radius:24px;padding:11px 20px;cursor:pointer;text-decoration:none}
 footer{flex-wrap:wrap}
 #live[aria-pressed="true"]{background:#a63042}
 #shoot{background:#82efd2;color:#09241e;font-weight:bold;flex:1}
@@ -25,6 +25,7 @@ section{margin-top:20px;padding:14px 18px 18px;background:#192227;border:1px sol
 h2{font-size:16px;margin:0}
 #reset{font-size:14px;padding:6px 12px;color:#82efd2}
 label{display:grid;grid-template-columns:8em minmax(0,1fr) 3em;align-items:center;gap:10px;font-size:14px;margin:10px 0}
+label[for="mode"]{grid-template-columns:auto minmax(0,1fr);margin-bottom:12px}
 label:has(:disabled){color:#849197} input{width:100%;margin:0;accent-color:#82efd2;cursor:pointer;height:28px}
 output{text-align:right;color:#82efd2;font-variant-numeric:tabular-nums}
 @media(min-width:980px){main{max-width:1080px;width:94%;display:grid;grid-template-columns:1.65fr 1fr;gap:0 24px}main>header{grid-column:1/-1}section{grid-column:2;align-self:start;margin-top:14px}}
@@ -45,6 +46,7 @@ td:last-child{color:#82efd2}
 <label for="zoom">表示倍率<input id="zoom" type="range" min="100" max="400" step="25" value="100"><output for="zoom" id="zoom-value">100%</output></label>
 <progress value="0" max="1"></progress>
 <p role="status"></p>
+<label for="mode">ライブ方式 <select id="mode" disabled><option value="pull">1枚ずつ</option><option value="mjpeg">MJPEG 連続配信</option></select></label>
 <footer><button type="button" id="live" aria-pressed="false" disabled>ライブ開始</button><button type="button" id="shoot" disabled>撮影</button><a href="camera.jpg" hidden download>保存</a></footer>
 </div>
 <section aria-labelledby="adjustments">
@@ -81,5 +83,5 @@ td:last-child{color:#82efd2}
 </details>
 </section>
 </main>
-<script type="module" src="viewer.mjs?v=19"></script>
+<script type="module" src="viewer.mjs?v=21"></script>
 </html>
