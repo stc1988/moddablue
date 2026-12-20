@@ -20,6 +20,7 @@ void xs_camera_connection_interval(xsMachine *the)
 	if (ble_gap_conn_find(handle, &connection))
 		return;
 
+	xsmcSetInteger(xsResult, ((unsigned)connection.conn_itvl * 5 + 3) / 4); // milliseconds, rounded up
 	int request = xsmcTest(xsArg(1));
 	printf("BLE Camera %s: interval=%u us latency=%u\n", request ? "initial" : "current",
 		(unsigned)connection.conn_itvl * 1250, (unsigned)connection.conn_latency);

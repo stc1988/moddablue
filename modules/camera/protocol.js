@@ -18,6 +18,8 @@ export const configuration = "a21f0104-9392-4c9b-867e-c4f397854210";
 
 export const imageInfo = "a21f0105-9392-4c9b-867e-c4f397854210";
 
+export const liveImage = "a21f0106-9392-4c9b-867e-c4f397854210";
+
 export function encodeImageInfo({ imageType = "jpeg", width = 0, height = 0 } = {}) {
 	if (imageType !== "jpeg") throw new RangeError("JPEG frames required");
 	if (![width, height].every((n) => Number.isInteger(n) && n >= 0 && n <= 65535) || !width !== !height)

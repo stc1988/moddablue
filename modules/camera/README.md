@@ -16,12 +16,12 @@ See the [BLE Camera application guide and sequence diagrams](../../examples/came
 
 Pass these optional constructor settings to support a different JPEG camera.
 
-- Optional `log(message)` receives advertising, connection, encryption, capabilities read, fallback metadata and disconnect events.
-  After the last successful indication confirmation it also reports the frame ID, JPEG bytes,
+- Optional `log(message)` receives advertising, connection, encryption, capabilities read, fallback metadata, ignored shutter requests, send failures and disconnect events.
+  After the last successful send callback it also reports the frame ID, JPEG bytes,
   pre-transfer overhead including frame wait (`wait_ms`), cumulative encoder time (`encode_ms`,
-  or `sensor` for JPEG input), time from packet preparation through confirmation (`ble_ms`),
-  and time from shutter acceptance through confirmation (`total_ms`). Cancelled transfers and
-  metadata responses produce no frame timing line.
+  or `sensor` for JPEG input), time from packet preparation through the last callback (`ble_ms`),
+  and time from shutter acceptance through the last callback (`total_ms`). Cancelled transfers and
+  metadata responses produce no frame timing line. The appended `mode` is `indicate` or `notify`. Only Indicate measures through peer confirmation.
 - `frameInfo` reports the active `{ imageType: "jpeg", width, height }` at construction.
   Dimensions are integers from 1 to 65535. Omitting the option reports unknown dimensions (both zero).
 - `controls` maps supported names to inclusive integer `{ min, max }` ranges within −128…127.
@@ -44,6 +44,7 @@ Use in a controlled environment.
 | Capabilities  | a21f0103-9392-4c9b-867e-c4f397854210 | Encrypted read                       |
 | Configuration | a21f0104-9392-4c9b-867e-c4f397854210 | Encrypted read / write with response |
 | Image Info    | a21f0105-9392-4c9b-867e-c4f397854210 | Encrypted read                       |
+| Live Image    | a21f0106-9392-4c9b-867e-c4f397854210 | Notify                               |
 
 The three metadata characteristics start with version byte 1. Control IDs are 1 brightness,
 2 contrast, 3 saturation, 4 sharpness, 5 denoise and 6 whiteBalance. IDs are unsigned bytes.
@@ -69,6 +70,16 @@ requests are ignored. Each valid request replaces the previous one and selects t
 Each packet contains the request ID, a uint16 byte offset, a uint16 total JPEG length (both
 little-endian), then JPEG bytes. The server requests MTU 247 and fits each packet to the negotiated
 ATT payload. The server waits for confirmation of each indication before sending the next packet.
+
+For optional live notifications, keep Image subscribed and also subscribe to Live Image.
+Write `[id, 1]` to Shutter with a nonzero ID to receive the same packet layout on Live Image.
+The server ignores this command without both subscriptions. Notify waits for local send completion only. After each group of four packets
+with data remaining, the server waits one connection interval before continuing.
+It uses 30 ms initially and updates this delay from the two interval samples rounded up
+to whole milliseconds. Ending or replacing a transfer cancels the pending timer. A one-byte request always uses
+Image, even when both channels are enabled. Unsubscribing Live Image cancels only a live
+transfer. The browser retries incomplete live frames with a fresh ID and switches to
+one-byte requests for the rest of the live session after three consecutive failures.
 
 Reassemble contiguous bytes from offset zero to the declared length. Ignore other request IDs.
 Unsubscribe, disconnect, transmission error, invalid frame length (outside 1–65535 bytes) or a

@@ -14,11 +14,16 @@ import {
 test("live viewer requests one frame at a time and ignores late data after stop", async (t) => {
 	const ui = {};
 	const writes = [];
+	const fast = [];
 	const settings = [];
 	let receive;
 	let cached = false;
+	let stops = 0;
 	const data = {
 		async startNotifications() {},
+		async stopNotifications() {
+			stops++;
+		},
 		addEventListener(_, handler) {
 			receive = handler;
 		},
@@ -31,6 +36,10 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 				if (bytes.length > 2) assert.deepEqual([...bytes], [0, 1, 1, 254]);
 				const payload = Uint8Array.of(1, 1, 64, 1, 240, 0, 4, 1, 1, 253, 3, 1, 1, bytes[3] ?? 0);
 				receive({ target: { value: new DataView(packet(payload, 0, 0, 244).buffer) } });
+				return;
+			}
+			if (bytes.length === 2) {
+				fast.push([...bytes]);
 				return;
 			}
 			assert.equal(bytes.length, 1);
@@ -119,6 +128,7 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	assert.equal(ui["#brightness"].disabled, true);
 	await ui["#connect"].onclick();
 	assert.equal(ui["#format"].textContent, "JPEG · 640 × 480");
+	assert.match(ui["#live-mode"].textContent, /未検出/);
 	assert.equal(ui.figure.style.width, "640px");
 	assert.equal(ui.figure.style.aspectRatio, "640 / 480");
 	assert.equal(ui["#brightness"].value, "1");
@@ -224,5 +234,60 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	await shoot.onclick();
 	assert.equal(ui["#brightness-reported"].textContent, "-2");
 	assert.equal(writes.at(-1), 6);
+	await ui["#connect"].onclick();
+	camera.getCharacteristic = async (uuid) =>
+		({
+			[image]: data,
+			[shutter]: command,
+			[service.replace("0100", "0106")]: data,
+			[capabilities]: limits,
+			[configuration]: config,
+		})[uuid];
+	current = [1, 1, 1, 2, 0, 3, 0];
+	await ui["#connect"].onclick();
+	live.onclick();
+	await deliver(7, 0);
+	await deliver(7, 15);
+	assert.match(ui.p.textContent, /Notify/);
+	assert.equal(ui["#live-mode"].textContent, "Notify");
+	await deliver(8, 15);
+	await deliver(9, 15);
+	await deliver(10, 15);
+	assert.deepEqual(fast, [
+		[7, 1],
+		[8, 1],
+		[9, 1],
+		[10, 1],
+	]);
+	assert.equal(writes.at(-1), 11);
+	await deliver(11, 0);
+	await deliver(11, 15);
+	assert.match(ui.p.textContent, /Indicate.*欠落 3/);
+	assert.match(ui["#live-mode"].textContent, /3枚連続欠落/);
+	live.onclick();
+	await shoot.onclick();
+	assert.equal(writes.at(-1), 13);
+	await ui["#connect"].onclick();
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	await ui["#connect"].onclick();
+	const baseline = stops;
+	await shoot.onclick();
+	t.mock.timers.tick(3000);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(stops, baseline + 1);
+	assert.deepEqual(writes.slice(-2), [14, 15]);
+	await deliver(14, 0);
+	await deliver(15, 0);
+	t.mock.timers.tick(6000);
+	assert.equal(shoot.disabled, true);
+	await deliver(15, 15);
+	assert.equal(ui["#frame-id"].textContent, "15");
+	await shoot.onclick();
+	t.mock.timers.tick(3000);
+	await new Promise((resolve) => setImmediate(resolve));
+	t.mock.timers.tick(5000);
+	assert.equal(shoot.disabled, false);
+	assert.match(ui.p.textContent, /再起動/);
+	assert.deepEqual(writes.slice(-2), [16, 17]);
 	await ui["#connect"].onclick();
 });

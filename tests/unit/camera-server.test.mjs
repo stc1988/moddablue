@@ -269,7 +269,7 @@ test("frame metrics include final confirmation and exclude aborted transfers", (
 	assert.deepEqual(logs, []);
 	now += 24;
 	confirm(0);
-	assert.deepEqual(logs, ["frame id=1 bytes=16 wait_ms=20 encode_ms=68 ble_ms=124 total_ms=212"]);
+	assert.deepEqual(logs, ["frame id=1 bytes=16 wait_ms=20 encode_ms=68 ble_ms=124 total_ms=212 mode=indicate"]);
 	start(2);
 	const offer = () => server.offer(Object.assign(new ArrayBuffer(4), { close() {} }));
 	offer();
@@ -279,6 +279,112 @@ test("frame metrics include final confirmation and exclude aborted transfers", (
 	offer();
 	now += 12;
 	confirm(0);
-	assert.equal(logs.length, 2);
-	assert.equal(logs[1], "frame id=3 bytes=4 wait_ms=8 encode_ms=sensor ble_ms=12 total_ms=20");
+	assert.equal(logs.length, 3);
+	assert.match(logs[1], /send failed id=2/);
+	assert.equal(logs[2], "frame id=3 bytes=4 wait_ms=8 encode_ms=sensor ble_ms=12 total_ms=20 mode=indicate");
+});
+
+test("Notify is opt-in and a live unsubscribe cannot interrupt a still", () => {
+	const server = new CameraServer();
+	const options = globalThis.cameraOptions;
+	Reflect.deleteProperty(globalThis, "cameraOptions");
+	const [command, image, , , , live] = options.services[1].characteristics;
+	assert.equal(live.uuid, service.replace("0100", "0106"));
+	const sent = [];
+	let done;
+	const peer = {
+		maximumWrite: 20,
+		notify(channel, value, callback) {
+			sent.push([channel === live ? "live" : "still", value[0]]);
+			done = callback;
+		},
+	};
+	options.stopAdvertising = () => {};
+	options.onConnect(peer);
+	image.onSubscribe(peer);
+	let closed = 0;
+	const capture = (...bytes) => {
+		command.onWrite(Uint8Array.from(bytes).buffer, peer);
+		server.offer(
+			Object.assign(new ArrayBuffer(16), {
+				close() {
+					closed++;
+				},
+			}),
+		);
+	};
+	capture(1, 1);
+	assert.equal(sent.length, 0);
+	live.onSubscribe(peer);
+	capture(2, 1);
+	assert.deepEqual(sent, [["live", 2]]);
+	live.onUnsubscribe(peer);
+	done(0);
+	assert.equal(closed, 2);
+	live.onSubscribe(peer);
+	capture(3);
+	live.onUnsubscribe(peer);
+	done(0);
+	done(0);
+	assert.deepEqual(sent, [
+		["live", 2],
+		["still", 3],
+		["still", 3],
+	]);
+	assert.equal(closed, 3);
+});
+
+test("Notify pauses after four packets and cancels delayed sends on disconnect", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	globalThis.native = () => (_peer, request) => (request ? 30 : 15);
+	t.after(() => Reflect.deleteProperty(globalThis, "native"));
+	const server = new CameraServer();
+	const options = globalThis.cameraOptions;
+	Reflect.deleteProperty(globalThis, "cameraOptions");
+	const [command, image, , , , live] = options.services[1].characteristics;
+	let packets = 0,
+		closed = 0;
+	const peer = {
+		maximumWrite: 20,
+		notify(channel, _bytes, done) {
+			assert.equal(channel, live);
+			packets++;
+			done(0);
+		},
+	};
+	options.startAdvertising = options.stopAdvertising = () => {};
+	options.onConnect(peer);
+	options.onSecured(peer, { encrypted: true });
+	image.onSubscribe(peer);
+	live.onSubscribe(peer);
+	const send = (id) => {
+		command.onWrite(Uint8Array.of(id, 1).buffer, peer);
+		server.offer(
+			Object.assign(new ArrayBuffer(121), {
+				close() {
+					closed++;
+				},
+			}),
+		);
+	};
+	send(1);
+	assert.equal(packets, 4);
+	t.mock.timers.tick(29);
+	assert.equal(packets, 4);
+	t.mock.timers.tick(1);
+	assert.equal(packets, 8);
+	t.mock.timers.tick(30);
+	assert.equal(packets, 9);
+	assert.equal(closed, 1);
+	t.mock.timers.tick(5000);
+	t.mock.timers.tick(3000);
+	send(2);
+	t.mock.timers.tick(14);
+	assert.equal(packets, 13);
+	t.mock.timers.tick(1);
+	assert.equal(packets, 17);
+	options.onDisconnect(peer);
+	t.mock.timers.tick(60000);
+	assert.equal(packets, 17);
+	assert.equal(closed, 2);
 });

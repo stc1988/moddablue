@@ -6,6 +6,7 @@ import {
 	encodeImageInfo,
 	image,
 	imageInfo,
+	liveImage,
 	packet,
 	service,
 	shutter,
@@ -17,9 +18,11 @@ export default class CameraServer {
 	#log;
 	#peer;
 	#output;
+	#liveOutput;
 	#job;
 	#server;
 	#intervalTimer;
+	#intervalMs = 30;
 	#intervalRequested = false;
 
 	/**
@@ -66,7 +69,10 @@ export default class CameraServer {
 							uuid: shutter,
 							properties: properties.writeEncrypted,
 							onWrite(buffer, peer) {
-								if (peer !== owner.#peer || !owner.#output) return;
+								if (peer !== owner.#peer || !owner.#output) {
+									log?.("shutter ignored: Image not subscribed");
+									return;
+								}
 								// Reserved ID zero carries metadata for clients with a cached two-characteristic service.
 								const bytes = new Uint8Array(buffer);
 								if (bytes[0] === 0 && bytes[1] === 1) {
@@ -79,11 +85,15 @@ export default class CameraServer {
 									owner.#send(snapshot);
 									return;
 								}
-								if (buffer.byteLength !== 1) return;
+								const live = bytes.length === 2 && bytes[1] === 1 && !!owner.#liveOutput;
+								if (bytes.length !== 1 && !live) {
+									log?.("shutter ignored: invalid request or Live Image not subscribed");
+									return;
+								}
 								const id = bytes[0];
 								if (!id) return;
 								owner.#cancel();
-								owner.#job = { id, started: Time.ticks, timeout: Timer.set(() => owner.#cancel(), 60000) };
+								owner.#job = { id, live, started: Time.ticks, timeout: Timer.set(() => owner.#cancel(), 60000) };
 							},
 						},
 						{
@@ -124,6 +134,18 @@ export default class CameraServer {
 								return info;
 							},
 						},
+						{
+							uuid: liveImage,
+							properties: properties.notify,
+							onSubscribe(peer) {
+								if (peer === owner.#peer) owner.#liveOutput = this;
+							},
+							onUnsubscribe(peer) {
+								if (peer !== owner.#peer) return;
+								if (owner.#job?.live) owner.#cancel();
+								owner.#liveOutput = undefined;
+							},
+						},
 					],
 				},
 			],
@@ -145,10 +167,10 @@ export default class CameraServer {
 				owner.#intervalRequested = true;
 				log?.("encrypted");
 				owner.#intervalTimer = Timer.set(() => {
-					native("xs_camera_connection_interval").call(null, peer, true);
+					owner.#intervalMs = native("xs_camera_connection_interval").call(null, peer, true) || 30;
 					owner.#intervalTimer = Timer.set(() => {
 						owner.#intervalTimer = undefined;
-						native("xs_camera_connection_interval").call(null, peer, false);
+						owner.#intervalMs = native("xs_camera_connection_interval").call(null, peer, false) || owner.#intervalMs;
 					}, 3000);
 				}, 5000);
 			},
@@ -158,8 +180,9 @@ export default class CameraServer {
 				if (owner.#intervalTimer) Timer.clear(owner.#intervalTimer);
 				owner.#intervalTimer = undefined;
 				owner.#intervalRequested = false;
+				owner.#intervalMs = 30;
 				log?.("disconnected");
-				owner.#peer = owner.#output = undefined;
+				owner.#peer = owner.#output = owner.#liveOutput = undefined;
 				this.startAdvertising(advertisement, response);
 			},
 		});
@@ -196,26 +219,40 @@ export default class CameraServer {
 		const job = this.#job;
 		const started = Time.ticks;
 		let offset = 0;
+		let burst = 0;
 		const send = (error) => {
 			if (this.#job !== job) return;
 			if (error || offset === bytes.length) {
 				const end = Time.ticks;
 				this.#cancel();
+				if (error) this.#log?.(`send failed id=${job.id} offset=${offset} error=${error}`);
 				if (!error && job.id && this.#log) {
 					const encode = job.encodeMs ?? "sensor";
 					const wait = Time.delta(job.started, started) - (job.encodeMs ?? 0);
 					this.#log(
-						`frame id=${job.id} bytes=${offset} wait_ms=${wait} encode_ms=${encode} ble_ms=${Time.delta(started, end)} total_ms=${Time.delta(job.started, end)}`,
+						`frame id=${job.id} bytes=${offset} wait_ms=${wait} encode_ms=${encode} ble_ms=${Time.delta(started, end)} total_ms=${Time.delta(job.started, end)} mode=${job.live ? "notify" : "indicate"}`,
 					);
 				}
 				return;
 			}
+			// Notify completion only means the local stack accepted the packet.
+			// Limit bursts so the controller can drain its buffers between connection events.
+			if (job.live && burst === 4) {
+				burst = 0;
+				job.resume = Timer.set(() => {
+					job.resume = undefined;
+					send();
+				}, this.#intervalMs);
+				return;
+			}
+			burst++;
 			const value = packet(bytes, job.id, offset, this.#peer.maximumWrite);
 			offset += value.length - 5;
 			try {
-				this.#peer.notify(this.#output, value, send);
-			} catch {
+				this.#peer.notify(job.live ? this.#liveOutput : this.#output, value, send);
+			} catch (error) {
 				this.#cancel();
+				this.#log?.(`send failed id=${job.id} offset=${offset} error=${error}`);
 			}
 		};
 		send();
@@ -224,6 +261,7 @@ export default class CameraServer {
 	#cancel() {
 		if (!this.#job) return;
 		Timer.clear(this.#job.timeout);
+		if (this.#job.resume) Timer.clear(this.#job.resume);
 		this.#job.frame?.close?.();
 		this.#job = undefined;
 	}
