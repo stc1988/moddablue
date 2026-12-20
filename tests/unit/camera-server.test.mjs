@@ -15,6 +15,11 @@ register("../resolve.mjs", import.meta.url, {
 ArrayBuffer.fromString ??= (text) => new TextEncoder().encode(text).buffer;
 const { default: CameraServer } = await import("../../modules/camera/CameraServer.js");
 
+test.beforeEach((t) => {
+	globalThis.native = () => () => 0;
+	t.after(() => Reflect.deleteProperty(globalThis, "native"));
+});
+
 test("camera waits for indication confirmation and ignores late completion after disconnect", async (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const server = new CameraServer();
@@ -63,6 +68,9 @@ test("connection tuning runs once after encryption and stops on disconnect", (t)
 	options.stopAdvertising = options.startAdvertising = () => {};
 	const peer = {};
 	options.onConnect(peer);
+	assert.equal(options.security.immediate, false);
+	assert.equal(options.security.bond, true);
+	assert.deepEqual(calls.shift(), ["xs_camera_secure_if_needed", peer, undefined]);
 	options.onSecured(peer, { encrypted: false });
 	t.mock.timers.tick(5000);
 	assert.equal(calls.length, 0);
@@ -77,6 +85,7 @@ test("connection tuning runs once after encryption and stops on disconnect", (t)
 	options.onSecured(peer, { encrypted: true });
 	options.onDisconnect(peer);
 	t.mock.timers.tick(8000);
+	assert.deepEqual(calls.pop(), ["xs_camera_secure_if_needed", peer, undefined]);
 	assert.equal(calls.length, 2);
 });
 
@@ -395,13 +404,20 @@ test("Notify pauses after four packets and cancels delayed sends on disconnect",
 test("continuous JPEG bounds outstanding frames, wraps IDs and releases on stop", (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	let busy = false;
-	globalThis.native = () => () => busy;
+	const logs = [];
+	let watching = false;
+	globalThis.native = (name) => () => {
+		if (name === "xs_camera_watch_gap") watching = true;
+		return busy;
+	};
 	t.after(() => Reflect.deleteProperty(globalThis, "native"));
-	const server = new CameraServer();
+	const server = new CameraServer({ log: (message) => logs.push(message) });
 	const options = globalThis.cameraOptions;
 	Reflect.deleteProperty(globalThis, "cameraOptions");
 	const [command, image, , , , live] = options.services.find((entry) => entry.uuid === service).characteristics;
-	options.stopAdvertising = () => {};
+	options.startAdvertising = options.stopAdvertising = () => {};
+	options.onReady();
+	assert.equal(watching, true);
 	const ids = [];
 	let closed = 0;
 	const peer = {
@@ -433,6 +449,7 @@ test("continuous JPEG bounds outstanding frames, wraps IDs and releases on stop"
 	t.mock.timers.tick(30);
 	assert.deepEqual(ids, [255]);
 	write(0, 3);
+	assert.match(logs.at(-1), /^MJPEG end frames=1 waits=\d+ grant_age_ms=\d+ id=1$/);
 	ids.length = 0;
 	closed = 0;
 	write(0, 2, 255);

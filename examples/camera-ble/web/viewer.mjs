@@ -52,6 +52,8 @@ async function resubscribe(data) {
 function finish(message) {
 	clearTimeout(firstPacketTimer);
 	clearTimeout(timer);
+	if (stream) progress.value = 0;
+	progress.style.visibility = "";
 	stream = undefined;
 	mode.disabled = !liveOutput;
 	if (!liveOutput) mode.value = "pull";
@@ -216,7 +218,6 @@ connect.onclick = async () => {
 
 live.onclick = () => {
 	if (stream) {
-		progress.value = 0;
 		if (stream.push) return endPush(stream);
 		finish("ライブ停止 · 撮影できます。");
 		return;
@@ -224,6 +225,7 @@ live.onclick = () => {
 	if (liveOutput) liveMode.textContent = "Notify";
 	stream = { start: performance.now(), frames: 0, notify: !!liveOutput, failures: 0, dropped: 0 };
 	mode.disabled = true;
+	progress.style.visibility = "hidden";
 	live.textContent = "停止";
 	live.setAttribute("aria-pressed", "true");
 	if (liveOutput && mode.value === "mjpeg") return startPush(stream);
@@ -268,7 +270,7 @@ async function retryStill(request) {
 async function capture() {
 	live.disabled = !stream;
 	shoot.disabled = true;
-	progress.value = 0;
+	if (!stream) progress.value = 0;
 	if (!stream?.frames) status.textContent = "撮影リクエストの応答待ち · ペアリングの確認が出たら許可してください。";
 	id = (id % 255) + 1;
 	const request = new Receiver(id);
@@ -416,8 +418,10 @@ async function receive(event) {
 			if (!bytes) timer = setTimeout(() => dropFrame(request), 3000);
 		}
 		if (!request.bytes) return;
-		if (!stream?.frames) status.textContent = `画像を受信中 · ${request.offset} / ${request.bytes.length} bytes`;
-		progress.value = request.offset / request.bytes.length;
+		if (!stream) {
+			status.textContent = `画像を受信中 · ${request.offset} / ${request.bytes.length} bytes`;
+			progress.value = request.offset / request.bytes.length;
+		}
 		if (!bytes) return;
 		const frameData = { request, bytes, receivedAt: new Date(Date.now()), received: performance.now() };
 		if (push) return advancePush(stream, push, frameData);

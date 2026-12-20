@@ -17,6 +17,16 @@ See the [BLE Camera application guide and sequence diagrams](../../examples/came
 Pass these optional constructor settings to support a different JPEG camera.
 
 - Optional `log(message)` receives advertising, connection, encryption, capabilities read, fallback metadata, ignored shutter requests, send failures and disconnect events.
+  The `security:` message reports `already encrypted` or a NimBLE status (0 means request
+  accepted, not encryption completed). The `encrypted` event confirms link encryption.
+  With logging enabled, a passive NimBLE GAP listener prints errors from security, connection
+  updates and transmissions as well as disconnect diagnostics directly
+  to the serial console (not via the JS callback). It reports the raw reason, decimal HCI
+  reason or -1 for other error domains, connection handle, interval, supervision timeout
+  and free mbuf blocks at teardown. These counts do not measure pre-disconnect capacity.
+  On continuous stream termination the callback receives `MJPEG end` with locally completed
+  frames, buffer wait count, milliseconds since START or the last grant, and the current ID
+  (zero while awaiting credit). This also runs for normal stops and replacement requests.
   For individually requested images, after the last successful send callback it also reports the frame ID, JPEG bytes,
   pre-transfer overhead including frame wait (`wait_ms`), cumulative encoder time (`encode_ms`,
   or `sensor` for JPEG input), time from packet preparation through the last callback (`ble_ms`),
@@ -32,7 +42,10 @@ Pass these optional constructor settings to support a different JPEG camera.
 
 ## Wire protocol
 
-The server requests immediate Just Works pairing and bonding. The shutter requires link encryption.
+On connection the server checks NimBLE’s current encryption state. If the central has
+already restored encryption, the server skips the redundant security request. Otherwise it
+initiates security immediately (Just Works pairing with bonding for new peers).
+The shutter and all configuration access still require link encryption.
 There is no passkey, MITM protection or allowlist. A nearby new central can pair while advertising.
 Use in a controlled environment.
 

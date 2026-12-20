@@ -3,6 +3,60 @@
 #include "host/ble_gap.h"
 #include "os/os_mbuf.h"
 #include <stdio.h>
+#include "esp_timer.h"
+
+// The SDK forwards the connection descriptor but drops the GAP reason.
+// This listener runs on the host task. Never call XS from here.
+static int camera_gap_event(struct ble_gap_event *event, void *arg)
+{
+	if (event->type != BLE_GAP_EVENT_DISCONNECT) {
+		const char *operation;
+		int status;
+		switch (event->type) {
+			case BLE_GAP_EVENT_ENC_CHANGE:
+				operation = "encryption";
+				status = event->enc_change.status;
+				break;
+			case BLE_GAP_EVENT_PARING_COMPLETE:
+				operation = "pairing";
+				status = event->pairing_complete.status;
+				break;
+			case BLE_GAP_EVENT_CONN_UPDATE:
+				operation = "interval";
+				status = event->conn_update.status;
+				break;
+			case BLE_GAP_EVENT_NOTIFY_TX:
+				operation = "tx";
+				status = event->notify_tx.status;
+				if (status == BLE_HS_EDONE) return 0;
+				break;
+			default:
+				return 0;
+		}
+		if (status) {
+			printf("BLE Camera GAP %s error=%d t_ms=%u\n", operation, status, (unsigned)(esp_timer_get_time() / 1000));
+			fflush(stdout);
+		}
+		return 0;
+	}
+	const struct ble_gap_conn_desc *conn = &event->disconnect.conn;
+	int reason = event->disconnect.reason;
+	int hci = (reason >= BLE_HS_ERR_HCI_BASE && reason < BLE_HS_ERR_L2C_BASE)
+		? reason - BLE_HS_ERR_HCI_BASE : -1;
+	printf("BLE Camera GAP disconnect t_ms=%u handle=%u reason=%d hci=%d interval_us=%u timeout_ms=%u free_mbuf=%d\n",
+		(unsigned)(esp_timer_get_time() / 1000), (unsigned)conn->conn_handle, reason, hci,
+		(unsigned)conn->conn_itvl * 1250, (unsigned)conn->supervision_timeout * 10, os_msys_num_free());
+	fflush(stdout);
+	return 0;
+}
+
+void xs_camera_watch_gap(xsMachine *the)
+{
+	static struct ble_gap_event_listener listener;
+	int rc = ble_gap_event_listener_register(&listener, camera_gap_event, NULL);
+	if (rc && rc != BLE_HS_EALREADY)
+		printf("BLE Camera GAP listener failed status=%d\n", rc);
+}
 
 // Notify completion can precede controller transmission. Leave room for
 // ATT control traffic and fragmentation in both NimBLE buffer pools.
@@ -15,12 +69,29 @@ void xs_camera_buffers_busy(xsMachine *the)
 
 void xs_camera_log(xsMachine *the)
 {
-	printf("BLE Camera %s\n", xsmcToString(xsArg(0)));
+	printf("BLE Camera %s t_ms=%u\n", xsmcToString(xsArg(0)), (unsigned)(esp_timer_get_time() / 1000));
 	fflush(stdout);
 }
 
 // Use the same validated peripheral connection handle as the SDK's central adapter.
 extern uint16_t xs_ble_server_get_conn_handle(xsMachine *the, xsSlot *slot);
+
+// A bonded central can finish encryption before XS receives onConnect.
+// Starting a second SMP request then can leave it pending until timeout.
+void xs_camera_secure_if_needed(xsMachine *the)
+{
+	xsSlot peer = xsArg(0);
+	uint16_t handle = xs_ble_server_get_conn_handle(the, &peer);
+	struct ble_gap_conn_desc connection;
+	int rc = ble_gap_conn_find(handle, &connection);
+	if (!rc && connection.sec_state.encrypted) {
+		xsmcSetString(xsResult, "already encrypted");
+		return;
+	}
+	if (!rc)
+		rc = ble_gap_security_initiate(handle);
+	xsmcSetInteger(xsResult, rc);
+}
 
 void xs_camera_connection_interval(xsMachine *the)
 {

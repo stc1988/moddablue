@@ -14,6 +14,14 @@ import {
 import Time from "time";
 import Timer from "timer";
 
+function secureIfNeeded(peer) {
+	return native("xs_camera_secure_if_needed").call(this, peer);
+}
+
+function watchGap() {
+	native("xs_camera_watch_gap").call(this);
+}
+
 export default class CameraServer {
 	#log;
 	#peer;
@@ -51,7 +59,7 @@ export default class CameraServer {
 		const properties = GATTServer.properties;
 		this.#server = new GATTServer({
 			mtu: 247,
-			security: { bond: true, immediate: true, ioCapabilities: "none" },
+			security: { bond: true, immediate: false, ioCapabilities: "none" },
 			services: [
 				{
 					uuid: "1800",
@@ -79,11 +87,19 @@ export default class CameraServer {
 								if (bytes[0] === 0 && bytes[1] !== 1) {
 									if (bytes.length === 3 && bytes[1] === 2 && bytes[2] && owner.#liveOutput) {
 										owner.#cancel();
-										owner.#stream = { next: bytes[2], credits: 2, burst: 0 };
+										owner.#stream = {
+											next: bytes[2],
+											credits: 2,
+											burst: 0,
+											frames: 0,
+											waits: 0,
+											lastGrant: Time.ticks,
+										};
 										owner.#advance();
 									} else if (bytes.length === 2 && owner.#stream) {
 										if (bytes[1] === 3) owner.#cancel();
 										if (bytes[1] === 4) {
+											owner.#stream.lastGrant = Time.ticks;
 											owner.#stream.credits = 2;
 											if (!owner.#job.id) owner.#advance();
 										}
@@ -166,6 +182,7 @@ export default class CameraServer {
 			],
 			onReady() {
 				log?.(`advertising ${deviceName}`);
+				if (log) watchGap();
 				this.startAdvertising(advertisement, response);
 			},
 			onConnect(peer) {
@@ -176,6 +193,8 @@ export default class CameraServer {
 				owner.#peer = peer;
 				log?.("connected");
 				this.stopAdvertising();
+				const security = secureIfNeeded(peer);
+				log?.(`security: ${security}`);
 			},
 			onSecured(peer, state) {
 				if (peer !== owner.#peer || !state.encrypted || owner.#intervalRequested) return;
@@ -269,6 +288,7 @@ export default class CameraServer {
 			if (error || offset === bytes.length) {
 				const end = Time.ticks;
 				if (!error && this.#stream) {
+					this.#stream.frames++;
 					// Carry unused packet slots across JPEG boundaries.
 					if (burst < limit) {
 						this.#stream.burst = burst;
@@ -298,7 +318,9 @@ export default class CameraServer {
 			}
 			// Notify completion only means the local stack accepted the packet.
 			// Limit bursts so the controller can drain its buffers between connection events.
-			if (job.live && (burst === limit || native("xs_camera_buffers_busy").call(null))) {
+			const busy = job.live && burst < limit && native("xs_camera_buffers_busy").call(null);
+			if (busy && this.#stream) this.#stream.waits++;
+			if (job.live && (burst === limit || busy)) {
 				burst = 0;
 				job.resume = Timer.set(() => {
 					job.resume = undefined;
@@ -320,6 +342,11 @@ export default class CameraServer {
 	}
 
 	#cancel() {
+		const stream = this.#stream;
+		if (stream)
+			this.#log?.(
+				`MJPEG end frames=${stream.frames} waits=${stream.waits} grant_age_ms=${Time.delta(stream.lastGrant)} id=${this.#job?.id ?? 0}`,
+			);
 		this.#stream = undefined;
 		this.#release();
 	}

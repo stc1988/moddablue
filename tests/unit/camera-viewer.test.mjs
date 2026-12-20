@@ -152,7 +152,9 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	assert.match(ui.p.textContent, /応答待ち/);
 	assert.equal(shoot.disabled, true);
 	await deliver(1, 0);
-	assert.match(ui.p.textContent, /15 \/ 30 bytes/);
+	assert.equal(ui.progress.style.visibility, "hidden");
+	assert.equal(ui.progress.value, 0);
+	assert.doesNotMatch(ui.p.textContent, /15 \/ 30 bytes/);
 	assert.deepEqual(writes, [1]);
 	ui["#brightness"].value = "-3";
 	ui["#contrast"].value = "2";
@@ -200,6 +202,9 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	assert.equal(ui["#brightness-reported"].textContent, "1");
 	assert.deepEqual(settings[1], [1, 1, 1, 2, 0, 3, 0]);
 	await deliver(3, 0);
+	assert.equal(ui.progress.style.visibility, "");
+	assert.equal(ui.progress.value, 0.5);
+	assert.match(ui.p.textContent, /15 \/ 30 bytes/);
 	await deliver(3, 15);
 	assert.equal(ui.figure.style.width, "640px");
 	zoom.value = "100";
@@ -295,6 +300,7 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	assert.deepEqual(writes.slice(-2), [16, 17]);
 	ui["#mode"].value = "mjpeg";
 	await live.onclick();
+	assert.equal(ui.progress.style.visibility, "hidden");
 	assert.deepEqual(fast.at(-1), [0, 2, 18]);
 	for (const id of [18, 19]) {
 		await deliver(id, 0);
@@ -303,6 +309,7 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	assert.match(ui.p.textContent, /MJPEG/);
 	assert.deepEqual(fast.at(-1), [0, 4]);
 	await live.onclick();
+	assert.equal(ui.progress.style.visibility, "");
 	assert.deepEqual(fast.at(-1), [0, 3]);
 	await deliver(20, 0);
 	assert.equal(ui["#frame-id"].textContent, "19");
