@@ -284,7 +284,9 @@ test("frame metrics include final confirmation and exclude aborted transfers", (
 	assert.equal(logs[2], "frame id=3 bytes=4 wait_ms=8 encode_ms=sensor ble_ms=12 total_ms=20 mode=indicate");
 });
 
-test("Notify is opt-in and a live unsubscribe cannot interrupt a still", () => {
+test("Notify is opt-in and a live unsubscribe cannot interrupt a still", (t) => {
+	globalThis.native = () => () => false;
+	t.after(() => Reflect.deleteProperty(globalThis, "native"));
 	const server = new CameraServer();
 	const options = globalThis.cameraOptions;
 	Reflect.deleteProperty(globalThis, "cameraOptions");
@@ -336,7 +338,8 @@ test("Notify is opt-in and a live unsubscribe cannot interrupt a still", () => {
 
 test("Notify pauses after four packets and cancels delayed sends on disconnect", (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
-	globalThis.native = () => (_peer, request) => (request ? 30 : 15);
+	globalThis.native = (name) =>
+		name === "xs_camera_buffers_busy" ? () => false : (_peer, request) => (request ? 30 : 15);
 	t.after(() => Reflect.deleteProperty(globalThis, "native"));
 	const server = new CameraServer();
 	const options = globalThis.cameraOptions;
@@ -391,6 +394,9 @@ test("Notify pauses after four packets and cancels delayed sends on disconnect",
 
 test("continuous JPEG bounds outstanding frames, wraps IDs and releases on stop", (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
+	let busy = false;
+	globalThis.native = () => () => busy;
+	t.after(() => Reflect.deleteProperty(globalThis, "native"));
 	const server = new CameraServer();
 	const options = globalThis.cameraOptions;
 	Reflect.deleteProperty(globalThis, "cameraOptions");
@@ -418,27 +424,57 @@ test("continuous JPEG bounds outstanding frames, wraps IDs and releases on stop"
 				},
 			}),
 		);
+	busy = true;
+	write(0, 2, 255);
+	offer();
+	t.mock.timers.tick(60);
+	assert.equal(ids.length, 0);
+	busy = false;
+	t.mock.timers.tick(30);
+	assert.deepEqual(ids, [255]);
+	write(0, 3);
+	ids.length = 0;
+	closed = 0;
 	write(0, 2, 255);
 	for (let i = 0; i < 4; i++) {
 		offer();
 		t.mock.timers.tick(30);
 	}
-	assert.deepEqual(ids, [255, 1, 2]);
+	assert.deepEqual(ids, [255, 1]);
 	write(0, 4);
+	offer();
 	offer();
 	write(0, 3);
 	t.mock.timers.tick(100);
 	offer();
-	assert.equal(closed, 6);
+	assert.equal(closed, 7);
 	assert.deepEqual(ids, [255, 1, 2, 3]);
 	write(0, 2, 7);
 	t.mock.timers.tick(5000);
 	offer();
 	assert.equal(ids.length, 4);
+	write(0, 2, 10);
+	offer();
+	offer();
+	write(0, 4);
+	offer();
+	offer();
+	offer();
+	assert.deepEqual(ids.slice(4), [10, 11, 12, 13]);
+	write(0, 4);
+	t.mock.timers.tick(29);
+	offer();
+	assert.equal(ids.length, 8);
+	t.mock.timers.tick(1);
+	offer();
+	assert.equal(ids.at(-1), 14);
+	write(0, 3);
 });
 
 test("continuous JPEG prepares only one frame and ignores completion after stop", (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
+	globalThis.native = () => () => false;
+	t.after(() => Reflect.deleteProperty(globalThis, "native"));
 	const server = new CameraServer();
 	const options = globalThis.cameraOptions;
 	Reflect.deleteProperty(globalThis, "cameraOptions");
@@ -474,7 +510,6 @@ test("continuous JPEG prepares only one frame and ignores completion after stop"
 	offer(30);
 	assert.equal(closed, 2);
 	done(0);
-	t.mock.timers.tick(30);
 	assert.deepEqual(packets, [
 		[1, 10],
 		[2, 20],

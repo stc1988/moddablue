@@ -73,8 +73,10 @@ ATT payload. The server waits for confirmation of each indication before sending
 
 For optional live notifications, keep Image subscribed and also subscribe to Live Image.
 Write `[id, 1]` to Shutter with a nonzero ID to receive the same packet layout on Live Image.
-The server ignores this command without both subscriptions. Notify waits for local send completion only. After each group of four packets
+The server ignores this command without both subscriptions. Notify waits for local send completion only. For individual requests, after each group of four packets
 with data remaining, the server waits one connection interval before continuing.
+Before each Notify, it also waits one interval and checks again if eight or more NimBLE
+mbuf blocks are in use or at most four remain free. The pending packet retains its offset.
 It uses 30 ms initially and updates this delay from the two interval samples rounded up
 to whole milliseconds. Ending or replacing a transfer cancels the pending timer. A one-byte request always uses
 Image, even when both channels are enabled. Unsubscribing Live Image cancels only a live
@@ -90,15 +92,16 @@ Unsubscribe, disconnect, transmission error, invalid frame length (outside 1–6
 Keep both subscriptions active. These encrypted Shutter writes use the existing Live Image
 packet layout, without HTTP multipart headers. Each frame is an independent JPEG.
 
-| Bytes             | Effect                                                                                                                       |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `[0, 2, firstID]` | Replace the active request, starting at ID 1–255 with permission to send three frames. IDs increment and wrap from 255 to 1. |
-| `[0, 4]`          | After every two complete frames, grant two more frames. Unused credits are capped at three.                                  |
-| `[0, 3]`          | Stop continuous mode and discard any prepared frame.                                                                         |
+| Bytes             | Effect                                                                                                                     |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `[0, 2, firstID]` | Replace the active request, starting at ID 1–255 with permission to send two frames. IDs increment and wrap from 255 to 1. |
+| `[0, 4]`          | After every two complete frames, grant two more frames. Unused credits are capped at two.                                  |
+| `[0, 3]`          | Stop continuous mode and discard any prepared frame.                                                                       |
 
 A frame consumes one credit when scheduled. The server can prepare one more JPEG during
-transmission if credit remains. It releases the extra camera buffer immediately and waits
-one connection interval between frames. Each scheduled frame and each wait for credit
+transmission if credit remains. It releases the extra camera buffer immediately.
+Continuous mode limits each burst to four packets across frame boundaries. A partial burst can continue with the next
+JPEG, while a full burst always incurs one connection interval of pacing. Each scheduled frame and each wait for credit
 has a five-second deadline. Subscription loss, a replacement capture, a metadata request,
 a send error or disconnect also cancels the stream. Stop before writing settings and
 restart with a fresh ID. Ignore late packets after stopping. The viewer falls back to

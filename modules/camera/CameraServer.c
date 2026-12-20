@@ -1,7 +1,17 @@
 #include "xsmc.h"
 #include "host/ble_hs.h"
 #include "host/ble_gap.h"
+#include "os/os_mbuf.h"
 #include <stdio.h>
+
+// Notify completion can precede controller transmission. Leave room for
+// ATT control traffic and fragmentation in both NimBLE buffer pools.
+void xs_camera_buffers_busy(xsMachine *the)
+{
+	int total = os_msys_count();
+	int available = os_msys_num_free();
+	xsmcSetBoolean(xsResult, (total - available >= 8) || (available <= 4));
+}
 
 void xs_camera_log(xsMachine *the)
 {

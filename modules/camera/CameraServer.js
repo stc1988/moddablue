@@ -79,12 +79,12 @@ export default class CameraServer {
 								if (bytes[0] === 0 && bytes[1] !== 1) {
 									if (bytes.length === 3 && bytes[1] === 2 && bytes[2] && owner.#liveOutput) {
 										owner.#cancel();
-										owner.#stream = { next: bytes[2], credits: 3 };
+										owner.#stream = { next: bytes[2], credits: 2, burst: 0 };
 										owner.#advance();
 									} else if (bytes.length === 2 && owner.#stream) {
 										if (bytes[1] === 3) owner.#cancel();
 										if (bytes[1] === 4) {
-											owner.#stream.credits = Math.min(3, owner.#stream.credits + 2);
+											owner.#stream.credits = 2;
 											if (!owner.#job.id) owner.#advance();
 										}
 									}
@@ -262,12 +262,20 @@ export default class CameraServer {
 		const job = this.#job;
 		const started = Time.ticks;
 		let offset = 0;
-		let burst = 0;
+		const limit = 4;
+		let burst = this.#stream?.burst ?? 0;
 		const send = (error) => {
 			if (this.#job !== job) return;
 			if (error || offset === bytes.length) {
 				const end = Time.ticks;
 				if (!error && this.#stream) {
+					// Carry unused packet slots across JPEG boundaries.
+					if (burst < limit) {
+						this.#stream.burst = burst;
+						this.#advance();
+						return;
+					}
+					this.#stream.burst = 0;
 					job.frame?.close?.();
 					job.frame = undefined;
 					job.idle = true;
@@ -290,7 +298,7 @@ export default class CameraServer {
 			}
 			// Notify completion only means the local stack accepted the packet.
 			// Limit bursts so the controller can drain its buffers between connection events.
-			if (job.live && burst === 4) {
+			if (job.live && (burst === limit || native("xs_camera_buffers_busy").call(null))) {
 				burst = 0;
 				job.resume = Timer.set(() => {
 					job.resume = undefined;
