@@ -139,7 +139,7 @@ test("camera advertises sensor-specific limits and validates partial writes atom
 });
 
 test("cached GATT layout supports fragmented metadata and configuration readback", async () => {
-	const { snapshot } = await import("../../web/metadata.mjs");
+	const { snapshot } = await import("../../web/ble-camera/metadata.mjs");
 	const values = { brightness: 0 };
 	new CameraServer({
 		frameInfo: { imageType: "jpeg", width: 320, height: 240 },

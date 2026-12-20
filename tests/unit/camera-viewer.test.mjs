@@ -126,7 +126,7 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 		Reflect.deleteProperty(globalThis, "document");
 		Reflect.deleteProperty(globalThis, "Image");
 	});
-	await import("../../web/viewer.mjs");
+	await import("../../web/ble-camera/viewer.mjs");
 	const live = ui["#live"],
 		shoot = ui["#shoot"];
 	assert.equal(ui["#brightness"].disabled, true);

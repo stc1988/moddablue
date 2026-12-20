@@ -24,7 +24,7 @@ README for its public imports and include example.
 
 | Example                                                                | Service                                  | Target                           | Description                                                                             |
 | ---------------------------------------------------------------------- | ---------------------------------------- | -------------------------------- | --------------------------------------------------------------------------------------- |
-| [`camera-ble`](examples/camera-ble/)                                   | Custom BLE Camera                        | AtomS3R-M12, AtomS3R-CAM, CoreS3 | Capture JPEG stills and live frames from a Web Bluetooth viewer.                        |
+| [`ble-camera`](examples/ble-camera/)                                   | Custom BLE Camera                        | AtomS3R-M12, AtomS3R-CAM, CoreS3 | Capture JPEG stills and live frames from a Web Bluetooth viewer.                        |
 | [`ams-media-player`](examples/ams-media-player/)                       | Apple Media Service (AMS)                | simulator / ESP32                | 240x320 Piu media player. The simulator uses a mock service.                            |
 | [`ancs-notifications`](examples/ancs-notifications/)                   | Apple Notification Center Service (ANCS) | simulator / ESP32                | 240x320 Piu notification viewer with mock data and dismissal actions.                   |
 | [`hid-keyboard`](examples/hid-keyboard/)                               | Human Interface Device (HID)             | simulator / ESP32                | 320x240 touch keyboard with a mock service in the simulator and BLE HID on hardware.    |
@@ -49,14 +49,14 @@ Use `npm ci` to install the versions recorded in the lockfile.
 
 ### BLE Camera viewer
 
-The [Web Bluetooth viewer](web/) is a static site. From the repository root, run
-`npm run dev:web` with Python 3 installed and open [the local viewer](http://127.0.0.1:8000/)
-in Chrome. See the [camera guide](examples/camera-ble/README.md) for firmware and controls.
+The [Web Bluetooth viewer](web/ble-camera/) is a static site. From the repository root, run
+`npm run dev:web` with Python 3 installed and open [the local viewer](http://127.0.0.1:8000/ble-camera/)
+in Chrome. See the [camera guide](examples/ble-camera/README.md) for firmware and controls.
 
 For GitHub Pages, select **Settings → Pages → Build and deployment → Source → GitHub Actions**.
 The [Pages workflow](.github/workflows/pages.yml) tests the camera and publishes only `web/`
-on changes to that directory or the workflow on `main`. To deploy manually, run **Publish BLE
-Camera viewer** from **Actions** on `main`. The deployment summary links to the site.
+on changes to that directory or the workflow on `main`. To deploy manually, run **Publish web apps** from **Actions** on `main`. The deployment summary links to the [app directory](web/index.html).
+Keep each app in its own subdirectory of `web/` and link to it from the directory using a relative URL.
 
 ### AMS media player in the simulator
 

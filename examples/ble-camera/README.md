@@ -18,7 +18,7 @@ M5Stackのカメラで撮影したJPEGを、Web Bluetooth対応のChromeで表�
 
 ### ビルドと書き込み
 
-Moddable SDKとESP-IDFをセットアップし、リポジトリのルートから `cd examples/camera-ble` で移動します。以下のコマンドはこのディレクトリで実行します。
+Moddable SDKとESP-IDFをセットアップし、リポジトリのルートから `cd examples/ble-camera` で移動します。以下のコマンドはこのディレクトリで実行します。
 
 USBデータケーブルで対象機種を接続し、**その機種のコマンドだけ**を使います。1行目はビルドのみ、2行目は実機への書き込みです。書き込むと現在のファームウェアが置き換わります。M12に出荷時のUSBカメラアプリが入っている場合も同様です。
 
@@ -45,10 +45,10 @@ mcconfig -m -p esp32/m5stack_cores3 -t deploy
 
 ### ブラウザから撮影する
 
-[ビューアー](../../web/) はファームウェアと独立した静的サイトです。次のどちらかで開けます。
+[ビューアー](../../web/ble-camera/) はファームウェアと独立した静的サイトです。次のどちらかで開けます。
 
-- **GitHub Pages**　[公開設定](../../README.md#ble-camera-viewer)を済ませ、デプロイ後に [BLE Camera](https://stc1988.github.io/moddablue/) を開きます。フォークではActionsのデプロイ結果に表示されるURLを使います。
-- **ローカル**　Python 3を用意し、リポジトリのルートで `npm run dev:web` を実行して [ローカル版](http://127.0.0.1:8000/) を開きます。現在のディレクトリが `examples/camera-ble/` の場合は `python3 -m http.server 8000 --bind 127.0.0.1 --directory ../../web` でも起動できます。
+- **GitHub Pages**　[公開設定](../../README.md#ble-camera-viewer)を済ませ、デプロイ後に [BLE Camera](https://stc1988.github.io/moddablue/ble-camera/) を開きます。フォークではActionsのデプロイ結果に表示されるURLを開き、一覧から **BLE Camera** を選択します。
+- **ローカル**　Python 3を用意し、リポジトリのルートで `npm run dev:web` を実行して [ローカル版](http://127.0.0.1:8000/ble-camera/) を開きます。現在のディレクトリが `examples/ble-camera/` の場合は `python3 -m http.server 8000 --bind 127.0.0.1 --directory ../../web` でも起動できます。
 
 1. カメラの近くでBluetoothを有効にし、Web Bluetooth対応のChromeでビューアーを開きます。更新後はページを再読み込みします。
 2. **接続** を押して **BLE Camera** を選択し、OSがペアリングの確認を表示したら許可します。
@@ -77,13 +77,13 @@ mcconfig -m -p esp32/m5stack_cores3 -t deploy
 
 ## モジュール構成
 
-| 層           | 実装                                                                                                                 | 責務                                                                               |
-| ------------ | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| カメラアプリ | [main.js](main.js)・[main.c](main.c)・[manifest.json](manifest.json)                                                 | 機種ごとの画像形式と設定範囲を選択し、フレームを供給。GC0308搭載機のJPEG変換を担当 |
-| BLEサーバー  | [CameraServer.js](../../modules/camera/CameraServer.js)・[CameraServer.c](../../modules/camera/CameraServer.c)       | 広告、接続、暗号化、GATT要求、分割転送、接続間隔の調整                             |
-| 通信データ   | [protocol.js](../../modules/camera/protocol.js)                                                                      | UUID、設定の検証、画像情報とパケットの符号化                                       |
-| ブラウザ     | [index.html](../../web/index.html)・[viewer.mjs](../../web/viewer.mjs)                                               | 接続、撮影の進行、ライブ制御、デコード、拡大、保存                                 |
-| 設定と受信   | [controls.mjs](../../web/controls.mjs)・[metadata.mjs](../../web/metadata.mjs)・[receiver.js](../../web/receiver.js) | 対応項目の判定、設定の読み戻し、互換経路、分割データの復元                         |
+| 層           | 実装                                                                                                                                                  | 責務                                                                               |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| カメラアプリ | [main.js](main.js)・[main.c](main.c)・[manifest.json](manifest.json)                                                                                  | 機種ごとの画像形式と設定範囲を選択し、フレームを供給。GC0308搭載機のJPEG変換を担当 |
+| BLEサーバー  | [CameraServer.js](../../modules/camera/CameraServer.js)・[CameraServer.c](../../modules/camera/CameraServer.c)                                        | 広告、接続、暗号化、GATT要求、分割転送、接続間隔の調整                             |
+| 通信データ   | [protocol.js](../../modules/camera/protocol.js)                                                                                                       | UUID、設定の検証、画像情報とパケットの符号化                                       |
+| ブラウザ     | [index.html](../../web/ble-camera/index.html)・[viewer.mjs](../../web/ble-camera/viewer.mjs)                                                          | 接続、撮影の進行、ライブ制御、デコード、拡大、保存                                 |
+| 設定と受信   | [controls.mjs](../../web/ble-camera/controls.mjs)・[metadata.mjs](../../web/ble-camera/metadata.mjs)・[receiver.js](../../web/ble-camera/receiver.js) | 対応項目の判定、設定の読み戻し、互換経路、分割データの復元                         |
 
 ## ファームウェアの公開API
 
@@ -370,7 +370,7 @@ sequenceDiagram
 2. [main.js](main.js)で入力形式を選びます。JPEGを出力できるセンサーはそのまま渡し、生画像のセンサーには同期エンコーダーを用意します。[GC0308用の変換処理](main.c)は320×240のRGB565BE専用です。
 3. `frameInfo` にはブラウザが受け取るJPEGの寸法を指定します。設定範囲は対象センサーに合わせ、ドライバーから読み戻せる項目だけを `controls` に登録します。
 4. 設定変更後に古い画像が残る場合は、アプリ側で必要な枚数を破棄します。現行の3機種は3枚です。
-5. 既存の6項目とJPEG転送形式を使う場合は、同じブラウザで接続できます。新しい設定項目を追加する場合は[項目IDの定義](../../modules/camera/protocol.js)、[ブラウザのキー](../../web/controls.mjs)、[画面](../../web/index.html)を合わせて更新します。
+5. 既存の6項目とJPEG転送形式を使う場合は、同じブラウザで接続できます。新しい設定項目を追加する場合は[項目IDの定義](../../modules/camera/protocol.js)、[ブラウザのキー](../../web/ble-camera/controls.mjs)、[画面](../../web/ble-camera/index.html)を合わせて更新します。
 
 ## 動作確認とトラブル対処
 

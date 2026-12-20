@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BLE Camera · BLE カメラ</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101519;color:#f4f6f8;font:16px system-ui}
+main{width:min(92%,600px);margin:2vh auto 32px}
+header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1{font-size:24px;letter-spacing:-1px}
+small,p{color:#abbcc7}
+main>div{min-width:0}
+.preview{margin:14px 0;overflow:auto;max-height:70vh;container-type:inline-size}
+figure{box-sizing:content-box;width:320px;max-width:calc((100cqw - 2px) * var(--zoom,1));margin:0 auto;background:#05090d;border:1px solid #30404b;border-radius:16px;aspect-ratio:4/3;display:grid;place-items:center;overflow:hidden}
+img{width:100%;height:auto;min-width:0}
+button,a,select{font:inherit;color:inherit;background:#243039;border:none;border-radius:24px;padding:11px 20px;cursor:pointer;text-decoration:none}
+footer{flex-wrap:wrap}
+#live[aria-pressed="true"]{background:#a63042}
+#shoot{background:#82efd2;color:#09241e;font-weight:bold;flex:1}
+:disabled{opacity:.45;cursor:default}
+progress{width:100%;height:6px;accent-color:#82efd2}
+p{min-height:1.5em;overflow-wrap:anywhere}
+section{margin-top:20px;padding:14px 18px 18px;background:#192227;border:1px solid #30404b;border-radius:16px}
+h2{font-size:16px;margin:0}
+#reset{font-size:14px;padding:6px 12px;color:#82efd2}
+label{display:grid;grid-template-columns:8em minmax(0,1fr) 3em;align-items:center;gap:10px;font-size:14px;margin:10px 0}
+label[for="mode"]{grid-template-columns:auto minmax(0,1fr);margin-bottom:12px}
+label:has(:disabled){color:#849197} input{width:100%;margin:0;accent-color:#82efd2;cursor:pointer;height:28px}
+output{text-align:right;color:#82efd2;font-variant-numeric:tabular-nums}
+@media(min-width:980px){main{max-width:1080px;width:94%;display:grid;grid-template-columns:1.65fr 1fr;gap:0 24px}main>header{grid-column:1/-1}section{grid-column:2;align-self:start;margin-top:14px}}
+details{margin-top:18px;padding-top:14px;border-top:1px solid #30404b}
+summary{cursor:pointer;font-weight:600}
+dl{display:grid;grid-template-columns:auto 1fr;gap:6px;margin:14px 0;font-size:13px}
+dt,thead{color:#abbcc7}
+dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+th,td{padding:6px 0;border-top:1px solid #30404b;text-align:right;font-weight:400}
+th:first-child{text-align:left}
+td:last-child{color:#82efd2}
+</style>
+<main>
+<header><div><h1>BLE Camera</h1><small id="format"></small></div><button type="button" id="connect">接続</button></header>
+<div>
+<div class="preview"><figure><small id="empty">受信した写真がここに表示されます</small><img hidden alt="最後に受信した写真"></figure></div>
+<label for="zoom">表示倍率<input id="zoom" type="range" min="100" max="400" step="25" value="100"><output for="zoom" id="zoom-value">100%</output></label>
+<progress value="0" max="1"></progress>
+<p role="status"></p>
+<label for="mode">ライブ方式 <select id="mode" disabled><option value="pull">1枚ずつ</option><option value="mjpeg">MJPEG 連続配信</option></select></label>
+<footer><button type="button" id="live" aria-pressed="false" disabled>ライブ開始</button><button type="button" id="shoot" disabled>撮影</button><a href="camera.jpg" hidden download>保存</a></footer>
+</div>
+<section aria-labelledby="adjustments">
+<header><h2 id="adjustments">カメラの画質</h2><button type="button" id="reset">接続時に戻す</button></header>
+<label for="brightness">明るさ<input disabled id="brightness" type="range"><output for="brightness" id="brightness-value">—</output></label>
+<label for="contrast">コントラスト<input disabled id="contrast" type="range"><output for="contrast" id="contrast-value">—</output></label>
+<label for="saturation">彩度<input disabled id="saturation" type="range"><output for="saturation" id="saturation-value">—</output></label>
+<label for="sharpness">シャープネス<input disabled id="sharpness" type="range"><output for="sharpness" id="sharpness-value">—</output></label>
+<label for="denoise">ノイズ除去<input disabled id="denoise" type="range"><output for="denoise" id="denoise-value">—</output></label>
+<label for="whiteBalance">ホワイトバランス<input disabled id="whiteBalance" type="range"><output for="whiteBalance" id="whiteBalance-value">—</output></label>
+<small id="hint">接続時に対応項目を確認します。</small>
+<details open>
+<summary>カメラからの受信情報</summary>
+<dl>
+<dt>カメラの出力</dt><dd id="reported-format">—</dd>
+<dt>ライブ転送</dt><dd id="live-mode">—</dd>
+<dt>撮影ID</dt><dd id="frame-id">—</dd>
+<dt>直近の受信画像</dt><dd id="last-frame">—</dd>
+<dt>撮影要求から受信完了</dt><dd id="receive-time">—</dd>
+<dt>画像デコード</dt><dd id="decode-time">—</dd>
+</dl>
+<table aria-label="カメラから読み取った画質設定">
+<thead><tr><th scope="col">項目</th><th scope="col">設定範囲</th><th scope="col">現在値</th></tr></thead>
+<tbody>
+<tr><th scope="row">明るさ</th><td id="brightness-range">—</td><td id="brightness-reported">—</td></tr>
+<tr><th scope="row">コントラスト</th><td id="contrast-range">—</td><td id="contrast-reported">—</td></tr>
+<tr><th scope="row">彩度</th><td id="saturation-range">—</td><td id="saturation-reported">—</td></tr>
+<tr><th scope="row">シャープネス</th><td id="sharpness-range">—</td><td id="sharpness-reported">—</td></tr>
+<tr><th scope="row">ノイズ除去</th><td id="denoise-range">—</td><td id="denoise-reported">—</td></tr>
+<tr><th scope="row">ホワイトバランス</th><td id="whiteBalance-range">—</td><td id="whiteBalance-reported">—</td></tr>
+</tbody>
+</table>
+<small>現在値は接続時と設定変更後に読み取ります。</small>
+</details>
+</section>
+</main>
+<script type="module" src="viewer.mjs?v=22"></script>
+</html>

@@ -10,7 +10,7 @@ For raw sensors, call `server.offer(frame, encode)`. The synchronous encoder run
 a photo is pending or continuous mode has room for one prepared JPEG. It returns a JPEG ArrayBuffer of 1–65535 bytes. An empty, missing or oversized
 result leaves the request pending for the next frame until timeout. The server closes the raw
 frame immediately after encoding, including when the encoder throws.
-See the [BLE Camera application guide and sequence diagrams](../../examples/camera-ble/README.md) and [firmware example](../../examples/camera-ble/main.js).
+See the [BLE Camera application guide and sequence diagrams](../../examples/ble-camera/README.md) and [firmware example](../../examples/ble-camera/main.js).
 
 ## Camera adapter
 

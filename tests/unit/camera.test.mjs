@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { encodeImageInfo, packet } from "../../modules/camera/protocol.js";
-import { Receiver } from "../../web/receiver.js";
+import { Receiver } from "../../web/ble-camera/receiver.js";
 
 test("camera packets round-trip at minimum and preferred MTU", () => {
 	for (const limit of [20, 244]) {
