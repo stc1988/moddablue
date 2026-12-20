@@ -63,7 +63,7 @@ function disconnect(event) {
 	if (save.hidden) sizePreview(320, 240);
 	select("#format").textContent = "";
 	select("#reported-format").textContent = "—";
-	select("#last-frame").textContent = "—";
+	for (const field of ["#last-frame", "#frame-id", "#receive-time", "#decode-time"]) select(field).textContent = "—";
 	select("h1").textContent = "BLE Camera";
 	connect.textContent = "接続";
 	progress.value = 0;
@@ -169,6 +169,7 @@ async function capture() {
 			}
 			if (receiver !== request) return;
 		}
+		request.sentAt = performance.now();
 		await shutter.writeValueWithResponse(Uint8Array.of(request.id));
 		if (receiver === request && !request.offset && !stream?.frames)
 			status.textContent = "撮影リクエスト送信済み · 画像待ち…";
@@ -195,11 +196,15 @@ async function receive(event) {
 		progress.value = request.offset / request.bytes.length;
 		if (!bytes) return;
 		const receivedAt = new Date(Date.now());
+		const received = performance.now();
 		url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
 		const preview = new Image();
 		preview.src = url;
 		await preview.decode();
 		if (request !== receiver) return;
+		select("#frame-id").textContent = String(request.id);
+		select("#receive-time").textContent = `${Math.round(received - request.sentAt)} ms`;
+		select("#decode-time").textContent = `${(performance.now() - received).toFixed(1)} ms`;
 		if (!save.hidden) URL.revokeObjectURL(save.href);
 		sizePreview(preview.naturalWidth, preview.naturalHeight);
 		photo.src = save.href = url;

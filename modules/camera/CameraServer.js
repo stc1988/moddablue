@@ -10,9 +10,11 @@ import {
 	service,
 	shutter,
 } from "moddablue/camera/protocol";
+import Time from "time";
 import Timer from "timer";
 
 export default class CameraServer {
+	#log;
 	#peer;
 	#output;
 	#job;
@@ -24,16 +26,23 @@ export default class CameraServer {
 	 * @param {{log?: (message: string) => void, deviceName?: string, frameInfo?: {imageType: "jpeg",width:number,height:number}, controls?: Record<string, {min: number, max: number}>,
 	 * readConfiguration?: () => Record<string, number>, onConfigure?: (changes: Record<string, number>) => void}} [options]
 	 */
-	constructor({ log, deviceName = "BLE Cam", frameInfo, controls = {}, readConfiguration, onConfigure } = {}) {
+	constructor({ log, deviceName = "BLE Camera", frameInfo, controls = {}, readConfiguration, onConfigure } = {}) {
 		if (
 			typeof deviceName !== "string" ||
 			!deviceName ||
 			deviceName.includes("\0") ||
-			ArrayBuffer.fromString(deviceName).byteLength > 8
+			ArrayBuffer.fromString(deviceName).byteLength > 29
 		)
-			throw new RangeError("Device name must fit 1–8 advertising bytes");
+			throw new RangeError("Device name must fit 1–29 UTF-8 bytes");
+		// Flags and the 128-bit service leave eight name bytes in the primary advertisement.
+		const short = ArrayBuffer.fromString(deviceName).byteLength <= 8;
+		const advertisement = short
+			? { flags: 6, name: deviceName, services: [service] }
+			: { flags: 6, services: [service] };
+		const response = short ? undefined : { name: deviceName };
 		const info = encodeImageInfo(frameInfo);
 		const settings = cameraControls(controls, readConfiguration, onConfigure);
+		this.#log = log;
 		const owner = this;
 		const properties = GATTServer.properties;
 		this.#server = new GATTServer({
@@ -74,7 +83,7 @@ export default class CameraServer {
 								const id = bytes[0];
 								if (!id) return;
 								owner.#cancel();
-								owner.#job = { id, timeout: Timer.set(() => owner.#cancel(), 60000) };
+								owner.#job = { id, started: Time.ticks, timeout: Timer.set(() => owner.#cancel(), 60000) };
 							},
 						},
 						{
@@ -120,7 +129,7 @@ export default class CameraServer {
 			],
 			onReady() {
 				log?.(`advertising ${deviceName}`);
-				this.startAdvertising({ flags: 6, name: deviceName, services: [service] });
+				this.startAdvertising(advertisement, response);
 			},
 			onConnect(peer) {
 				if (owner.#peer) {
@@ -151,15 +160,29 @@ export default class CameraServer {
 				owner.#intervalRequested = false;
 				log?.("disconnected");
 				owner.#peer = owner.#output = undefined;
-				this.startAdvertising({ flags: 6, name: deviceName, services: [service] });
+				this.startAdvertising(advertisement, response);
 			},
 		});
 	}
 
-	offer(frame) {
+	offer(frame, encode = undefined) {
 		const job = this.#job;
 		if (!job?.id || job.frame) {
 			frame.close();
+			return;
+		}
+		if (encode) {
+			let jpeg;
+			const start = Time.ticks;
+			try {
+				jpeg = encode(frame);
+				job.encodeMs = (job.encodeMs ?? 0) + Time.delta(start);
+			} finally {
+				frame.close();
+			}
+			if (!jpeg?.byteLength || jpeg.byteLength > 65535) return;
+			job.frame = jpeg;
+			this.#send(new Uint8Array(jpeg));
 			return;
 		}
 		job.frame = frame;
@@ -171,11 +194,20 @@ export default class CameraServer {
 	}
 	#send(bytes) {
 		const job = this.#job;
+		const started = Time.ticks;
 		let offset = 0;
 		const send = (error) => {
 			if (this.#job !== job) return;
 			if (error || offset === bytes.length) {
+				const end = Time.ticks;
 				this.#cancel();
+				if (!error && job.id && this.#log) {
+					const encode = job.encodeMs ?? "sensor";
+					const wait = Time.delta(job.started, started) - (job.encodeMs ?? 0);
+					this.#log(
+						`frame id=${job.id} bytes=${offset} wait_ms=${wait} encode_ms=${encode} ble_ms=${Time.delta(started, end)} total_ms=${Time.delta(job.started, end)}`,
+					);
+				}
 				return;
 			}
 			const value = packet(bytes, job.id, offset, this.#peer.maximumWrite);
@@ -192,7 +224,7 @@ export default class CameraServer {
 	#cancel() {
 		if (!this.#job) return;
 		Timer.clear(this.#job.timeout);
-		this.#job.frame?.close();
+		this.#job.frame?.close?.();
 		this.#job = undefined;
 	}
 }

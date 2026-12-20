@@ -151,6 +151,9 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	const decoding = deliver(1, 15);
 	assert.deepEqual(writes, [1]);
 	await decoding;
+	assert.equal(ui["#frame-id"].textContent, "1");
+	assert.match(ui["#receive-time"].textContent, /^\d+ ms$/);
+	assert.match(ui["#decode-time"].textContent, /^\d+\.\d ms$/);
 	assert.equal(ui.figure.style.width, "320px");
 	assert.equal(ui.figure.style.aspectRatio, "320 / 240");
 	assert.equal(ui["#brightness-reported"].textContent, "-3");
@@ -198,6 +201,7 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	await ui["#connect"].onclick();
 	assert.equal(live.disabled, true);
 	assert.equal(ui["#last-frame"].textContent, "—");
+	for (const key of ["#frame-id", "#receive-time", "#decode-time"]) assert.equal(ui[key].textContent, "—");
 	assert.equal(ui["#reported-format"].textContent, "—");
 	assert.equal(ui["#brightness-reported"].textContent, "—");
 	await deliver(4, 0);

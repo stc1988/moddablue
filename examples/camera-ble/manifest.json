@@ -5,6 +5,20 @@
 		"$(EMBEDDED)/io/image/in/camera",
 		"../../modules/camera"
 	],
-	"defines": { "camera": { "jpeg_quality": 28 } },
-	"modules": { "*": "./main" }
+	"defines": {
+		"camera": {
+			"jpeg_quality": 28
+		}
+	},
+	"platforms": {
+		"esp32/m5stack_cores3": {
+			"include": ["./gc0308.json"]
+		},
+		"esp32/m5atom_s3r_cam": {
+			"include": ["./gc0308.json"]
+		}
+	},
+	"modules": {
+		"*": "./main"
+	}
 }

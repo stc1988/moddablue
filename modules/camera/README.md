@@ -2,17 +2,26 @@
 
 Include this directory after the Moddable base manifest on ESP32. Import the default class from
 `moddablue/camera`. Construct one `new CameraServer()` at startup. The advertising name and the GAP Device Name
-(service 0x1800, characteristic 0x2A00) both use `deviceName` (default **BLE Cam**, 1–8 UTF-8 bytes without NUL). The server accepts one connection at a time. Advertising resumes on disconnect.
+(service 0x1800, characteristic 0x2A00) both use `deviceName` (default **BLE Camera**, 1–29 UTF-8 bytes without NUL). Names up to 8 bytes fit in the primary advertisement. Longer names go in the scan response while the service UUID stays in the primary advertisement. The server accepts one connection at a time. Advertising resumes on disconnect.
 
 Call `server.offer(frame)` for every disposable JPEG buffer from the camera. Ownership transfers to the
 server. It closes unused frames immediately and releases the selected frame after transfer or cancellation.
-See the [BLE Camera example](../../examples/camera-ble/main.js).
+For raw sensors, call `server.offer(frame, encode)`. The synchronous encoder runs only when
+a photo is pending. It returns a JPEG ArrayBuffer of 1–65535 bytes. An empty, missing or oversized
+result leaves the request pending for the next frame until timeout. The server closes the raw
+frame immediately after encoding, including when the encoder throws.
+See the [BLE Camera application guide and sequence diagrams](../../examples/camera-ble/README.md) and [firmware example](../../examples/camera-ble/main.js).
 
 ## Camera adapter
 
 Pass these optional constructor settings to support a different JPEG camera.
 
 - Optional `log(message)` receives advertising, connection, encryption, capabilities read, fallback metadata and disconnect events.
+  After the last successful indication confirmation it also reports the frame ID, JPEG bytes,
+  pre-transfer overhead including frame wait (`wait_ms`), cumulative encoder time (`encode_ms`,
+  or `sensor` for JPEG input), time from packet preparation through confirmation (`ble_ms`),
+  and time from shutter acceptance through confirmation (`total_ms`). Cancelled transfers and
+  metadata responses produce no frame timing line.
 - `frameInfo` reports the active `{ imageType: "jpeg", width, height }` at construction.
   Dimensions are integers from 1 to 65535. Omitting the option reports unknown dimensions (both zero).
 - `controls` maps supported names to inclusive integer `{ min, max }` ranges within −128…127.

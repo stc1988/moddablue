@@ -1,5 +1,6 @@
 export class Receiver {
 	bytes;
+	sentAt = 0;
 	constructor(id) {
 		this.id = id;
 		this.offset = 0;

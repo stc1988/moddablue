@@ -1,0 +1,10 @@
+{
+	"config": {
+		"softwareJPEG": true
+	},
+	"defines": {
+		"camera": {
+			"software_jpeg": 1
+		}
+	}
+}

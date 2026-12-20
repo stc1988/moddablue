@@ -22,15 +22,15 @@ README for its public imports and include example.
 
 ## Examples
 
-| Example                                                                | Service                                  | Target            | Description                                                                             |
-| ---------------------------------------------------------------------- | ---------------------------------------- | ----------------- | --------------------------------------------------------------------------------------- |
-| [`camera-ble`](examples/camera-ble/)                                   | Custom BLE Camera                        | AtomS3R-M12       | Capture JPEG stills from a Web Bluetooth viewer.                                        |
-| [`ams-media-player`](examples/ams-media-player/)                       | Apple Media Service (AMS)                | simulator / ESP32 | 240x320 Piu media player. The simulator uses a mock service.                            |
-| [`ancs-notifications`](examples/ancs-notifications/)                   | Apple Notification Center Service (ANCS) | simulator / ESP32 | 240x320 Piu notification viewer with mock data and dismissal actions.                   |
-| [`hid-keyboard`](examples/hid-keyboard/)                               | Human Interface Device (HID)             | simulator / ESP32 | 320x240 touch keyboard with a mock service in the simulator and BLE HID on hardware.    |
-| [`hid-media-control`](examples/hid-media-control/)                     | Human Interface Device (HID)             | simulator / ESP32 | 320x240 radial touch remote for playback, track, and volume controls.                   |
-| [`codex-controller`](examples/codex-controller/)                       | Human Interface Device (HID)             | simulator / ESP32 | 320x240 Codex task, action, and push-to-talk controller using ECMA-419 BLE.             |
-| [`codex-controller-m5atom-s3r`](examples/codex-controller-m5atom-s3r/) | Human Interface Device (HID)             | M5 AtomS3R        | Physical Codex controller using Unit ByteButton, M5Chain JoyStick, and M5Chain Encoder. |
+| Example                                                                | Service                                  | Target                           | Description                                                                             |
+| ---------------------------------------------------------------------- | ---------------------------------------- | -------------------------------- | --------------------------------------------------------------------------------------- |
+| [`camera-ble`](examples/camera-ble/)                                   | Custom BLE Camera                        | AtomS3R-M12, AtomS3R-CAM, CoreS3 | Capture JPEG stills and live frames from a Web Bluetooth viewer.                        |
+| [`ams-media-player`](examples/ams-media-player/)                       | Apple Media Service (AMS)                | simulator / ESP32                | 240x320 Piu media player. The simulator uses a mock service.                            |
+| [`ancs-notifications`](examples/ancs-notifications/)                   | Apple Notification Center Service (ANCS) | simulator / ESP32                | 240x320 Piu notification viewer with mock data and dismissal actions.                   |
+| [`hid-keyboard`](examples/hid-keyboard/)                               | Human Interface Device (HID)             | simulator / ESP32                | 320x240 touch keyboard with a mock service in the simulator and BLE HID on hardware.    |
+| [`hid-media-control`](examples/hid-media-control/)                     | Human Interface Device (HID)             | simulator / ESP32                | 320x240 radial touch remote for playback, track, and volume controls.                   |
+| [`codex-controller`](examples/codex-controller/)                       | Human Interface Device (HID)             | simulator / ESP32                | 320x240 Codex task, action, and push-to-talk controller using ECMA-419 BLE.             |
+| [`codex-controller-m5atom-s3r`](examples/codex-controller-m5atom-s3r/) | Human Interface Device (HID)             | M5 AtomS3R                       | Physical Codex controller using Unit ByteButton, M5Chain JoyStick, and M5Chain Encoder. |
 
 Each example has its own `manifest.json`, includes reusable implementations from `modules/`, and can be built
 independently. See each example's README for hardware requirements, usage, and limitations.

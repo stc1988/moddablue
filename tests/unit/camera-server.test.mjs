@@ -8,6 +8,7 @@ register("../resolve.mjs", import.meta.url, {
 		"moddablue/camera/protocol": "../modules/camera/protocol.js",
 		"embedded:io/bluetoothle/peripheral":
 			"data:text/javascript,export class GATTServer {static properties={};constructor(options){globalThis.cameraOptions=options;} }",
+		time: "data:text/javascript,export default {get ticks(){return Date.now()},delta:(start,end=Date.now())=>end-start}",
 		timer: "data:text/javascript,export default {set:(f,d)=>setTimeout(f,d),clear:t=>clearTimeout(t)}",
 	},
 });
@@ -85,15 +86,18 @@ test("pairing and advertising use the same camera name", () => {
 	Reflect.deleteProperty(globalThis, "cameraOptions");
 	const gap = options.services.find((entry) => entry.uuid === "1800");
 	const name = gap.characteristics.find((entry) => entry.uuid === "2a00");
-	assert.equal(new TextDecoder().decode(name.value), "BLE Cam");
+	assert.equal(new TextDecoder().decode(name.value), "BLE Camera");
 	const names = [];
-	options.startAdvertising = (ad) => names.push(ad.name);
+	options.startAdvertising = (ad, response) => {
+		assert.deepEqual(ad, { flags: 6, services: [service] });
+		names.push(response.name);
+	};
 	options.stopAdvertising = () => {};
 	options.onReady();
 	const peer = {};
 	options.onConnect(peer);
 	options.onDisconnect(peer);
-	assert.deepEqual(names, ["BLE Cam", "BLE Cam"]);
+	assert.deepEqual(names, ["BLE Camera", "BLE Camera"]);
 });
 
 test("camera advertises sensor-specific limits and validates partial writes atomically", () => {
@@ -168,4 +172,113 @@ test("cached GATT layout supports fragmented metadata and configuration readback
 	const changed = await snapshot(shutter, data, Uint8Array.of(1, 1, -2));
 	assert.equal(changed.values.getInt8(2), -2);
 	assert.equal(listener, undefined);
+});
+
+test("camera names respect advertising and scan response byte limits", () => {
+	for (const name of ["12345678", `${"あ".repeat(9)}ab`]) {
+		new CameraServer({ deviceName: name });
+		const options = globalThis.cameraOptions;
+		Reflect.deleteProperty(globalThis, "cameraOptions");
+		options.startAdvertising = (ad, response) => {
+			if (name.length === 8) {
+				assert.equal(ad.name, name);
+				assert.equal(response, undefined);
+			} else {
+				assert.equal(ad.name, undefined);
+				assert.equal(response.name, name);
+			}
+		};
+		options.onReady();
+	}
+	assert.throws(() => new CameraServer({ deviceName: "あ".repeat(10) }), RangeError);
+});
+
+test("raw frames are encoded only on demand and closed before indications finish", () => {
+	const server = new CameraServer();
+	const options = globalThis.cameraOptions;
+	Reflect.deleteProperty(globalThis, "cameraOptions");
+	const [command, image] = options.services[1].characteristics;
+	let closed = 0,
+		encoded = 0,
+		confirm;
+	const peer = {
+		maximumWrite: 244,
+		notify(_, bytes, done) {
+			assert.deepEqual([...bytes], [7, 0, 0, 4, 0, 255, 216, 255, 217]);
+			confirm = done;
+		},
+	};
+	options.stopAdvertising = () => {};
+	options.onConnect(peer);
+	image.onSubscribe(peer);
+	const offer = () =>
+		server.offer(
+			{
+				close() {
+					closed++;
+				},
+			},
+			() => {
+				encoded++;
+				if (encoded === 1) return;
+				return Uint8Array.of(255, 216, 255, 217).buffer;
+			},
+		);
+	offer();
+	assert.equal(encoded, 0);
+	command.onWrite(Uint8Array.of(7).buffer, peer);
+	offer();
+	offer();
+	offer();
+	assert.equal(encoded, 2);
+	assert.equal(closed, 4);
+	confirm(0);
+	offer();
+	assert.equal(encoded, 2);
+	assert.equal(closed, 5);
+});
+
+test("frame metrics include final confirmation and exclude aborted transfers", (t) => {
+	let now = 0;
+	t.mock.method(Date, "now", () => now);
+	const logs = [];
+	const server = new CameraServer({ log: (message) => logs.push(message) });
+	const options = globalThis.cameraOptions;
+	Reflect.deleteProperty(globalThis, "cameraOptions");
+	const [command, image] = options.services[1].characteristics;
+	let confirm;
+	const peer = {
+		maximumWrite: 20,
+		notify(_, _value, done) {
+			confirm = done;
+		},
+	};
+	options.stopAdvertising = () => {};
+	options.onConnect(peer);
+	image.onSubscribe(peer);
+	logs.length = 0;
+	const start = (id) => command.onWrite(Uint8Array.of(id).buffer, peer);
+	start(1);
+	now = 20;
+	server.offer({ close() {} }, () => {
+		now += 68;
+		return new ArrayBuffer(16);
+	});
+	now += 100;
+	confirm(0);
+	assert.deepEqual(logs, []);
+	now += 24;
+	confirm(0);
+	assert.deepEqual(logs, ["frame id=1 bytes=16 wait_ms=20 encode_ms=68 ble_ms=124 total_ms=212"]);
+	start(2);
+	const offer = () => server.offer(Object.assign(new ArrayBuffer(4), { close() {} }));
+	offer();
+	confirm(1);
+	start(3);
+	now += 8;
+	offer();
+	now += 12;
+	confirm(0);
+	assert.equal(logs.length, 2);
+	assert.equal(logs[1], "frame id=3 bytes=4 wait_ms=8 encode_ms=sensor ble_ms=12 total_ms=20");
 });

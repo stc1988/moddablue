@@ -1,93 +1,372 @@
 # BLE Camera
 
-Use an [M5Stack AtomS3R-M12](https://docs.m5stack.com/ja/core/AtomS3R-M12) with OV3660,
-a USB data cable, and a Bluetooth-enabled computer with Chrome and Web Bluetooth.
+M5Stackのカメラで撮影したJPEGを、Web Bluetooth対応のChromeで表示・保存するアプリです。ブラウザから画質を調整し、静止画とライブ表示を切り替えられます。画像はカメラから端末にBLEで直接届きます。ローカルHTTPサーバーはブラウザ用のファイルを配信するだけです。
 
-## Build and flash
+[使い方](#使い方) · [モジュール構成](#モジュール構成) · [ファームウェアの公開API](#ファームウェアの公開api) · [ブラウザの内部API](#ブラウザの内部api) · [BLE通信仕様](#ble通信仕様) · [処理シーケンス](#処理シーケンス) · [カメラの追加](#カメラの追加) · [動作確認とトラブル対処](#動作確認とトラブル対処)
 
-Configure the Moddable SDK and ESP-IDF environment. Run from this directory.
-The build command was checked with ESP-IDF 6.1.
+## 使い方
+
+### 対応機種
+
+| 機種                                                        | センサー | 画像の生成方法               | ブラウザへの出力 |
+| ----------------------------------------------------------- | -------- | ---------------------------- | ---------------- |
+| [AtomS3R-M12](https://docs.m5stack.com/ja/core/AtomS3R-M12) | OV3660   | センサーでJPEG圧縮           | JPEG 320×240     |
+| [AtomS3R-CAM](https://docs.m5stack.com/ja/core/AtomS3R-CAM) | GC0308   | 本体でRGB565BEからJPEGに変換 | JPEG 320×240     |
+| CoreS3                                                      | GC0308   | 本体でRGB565BEからJPEGに変換 | JPEG 320×240     |
+
+3機種ともESP-IDF 6.1でビルドを確認しています。AtomS3R-CAMの[実測結果](#フレームごとの計測)を掲載しています。CoreS3は実機での撮影と転送速度が未確認です。
+
+### ビルドと書き込み
+
+Moddable SDKとESP-IDFをセットアップし、リポジトリのルートから `cd examples/camera-ble` で移動します。以下のコマンドはこのディレクトリで実行します。
+
+USBデータケーブルで対象機種を接続し、**その機種のコマンドだけ**を使います。1行目はビルドのみ、2行目は実機への書き込みです。書き込むと現在のファームウェアが置き換わります。M12に出荷時のUSBカメラアプリが入っている場合も同様です。
+
+**AtomS3R-M12**
 
 ```sh
 mcconfig -m -p esp32/m5atom_s3r_m12 -t build
-```
-
-To replace the firmware on the connected M12 (including the factory USB webcam application), run
-
-```sh
 mcconfig -m -p esp32/m5atom_s3r_m12 -t deploy
 ```
 
-## View photos
+**AtomS3R-CAM**
 
-From this directory, run
+```sh
+mcconfig -m -p esp32/m5atom_s3r_cam -t build
+mcconfig -m -p esp32/m5atom_s3r_cam -t deploy
+```
+
+**CoreS3**
+
+```sh
+mcconfig -m -p esp32/m5stack_cores3 -t build
+mcconfig -m -p esp32/m5stack_cores3 -t deploy
+```
+
+### ブラウザから撮影する
 
 ```sh
 python3 -m http.server 8000 --bind 127.0.0.1 --directory web
 ```
 
-Open [the viewer](http://127.0.0.1:8000/) on the same computer. Click **接続**, select **BLE Cam**,
-and accept any OS pairing prompt. Click **撮影** for a 320×240 JPEG. **保存** downloads the last
-complete photo as `camera-YYYYMMDD-HHmmss-SSS.jpg` using the browser’s local time when the final packet arrived (including milliseconds).
-**切断** ends the connection. The browser keeps the last photo visible until replaced
-or the page is closed. No image is uploaded to the HTTP server.
+1. Bluetoothを有効にした同じPCのChromeで[ビューアー](http://127.0.0.1:8000/)を開きます。更新後はページを再読み込みします。
+2. **接続** を押して **BLE Camera** を選択し、OSがペアリングの確認を表示したら許可します。
+3. **カメラからの受信情報** で出力形式・解像度・設定範囲・現在値を確認します。
+4. **撮影** で1枚受信します。**ライブ開始** で連続撮影し、**停止** で次の要求を止めます。
+5. **保存** で最後に表示したJPEGをダウンロードします。**切断** 後も、画像を差し替えるかページを閉じるまで保存できます。
 
-The preview initially uses the reported dimensions. Each decoded JPEG is centered at its native size in CSS pixels and scales down proportionally when space is limited.
+**接続の制限**　同時接続は1台です。Just Worksでペアリングし、ボンディング情報を保持します。パスキーや接続許可リストによる制限はなく、広告中は近くの別端末もペアリングを開始できます。利用する端末を管理できる環境で使ってください。
 
-Use **表示倍率** to zoom from 100% (the fitted preview) to 400% in 25% steps. Scroll the preview to inspect enlarged details. Zoom persists across frames and leaves downloaded JPEGs unchanged.
+### 画質と表示倍率
 
-Click **ライブ開始** to request consecutive JPEGs. The viewer requests the next frame after decoding
-the current one and shows average frames per second since starting. **停止** stops requests immediately
-and discards any frame still arriving. An error or disconnect also ends live mode. This works with
-the same firmware as single shots. The device uses BLE indications for both modes.
-Reload the viewer after flashing so that both sides use the updated protocol.
+画質スライダーは次の撮影からセンサーに反映されます。ライブ中は次の撮影要求の直前に反映されます。受信情報の「現在値」は、カメラから読み戻した値です。**接続時に戻す** は接続時の値をスライダーにセットします。
 
-The release firmware prints `BLE Camera starting`, JPEG dimensions, detected controls and the
-advertising name on the USB serial console at 115200 baud. Connect before reset to see startup.
-Connection, encryption, capability requests and applied configuration changes are also logged.
+| ID  | 表示名           | APIのキー      | AtomS3R-M12 | AtomS3R-CAM / CoreS3 |
+| --- | ---------------- | -------------- | ----------- | -------------------- |
+| 1   | 明るさ           | `brightness`   | −3〜3       | 非対応               |
+| 2   | コントラスト     | `contrast`     | −3〜3       | −2〜2                |
+| 3   | 彩度             | `saturation`   | −4〜4       | −2〜2                |
+| 4   | シャープネス     | `sharpness`    | −3〜3       | −2〜2                |
+| 5   | ノイズ除去       | `denoise`      | 0〜8        | 非対応               |
+| 6   | ホワイトバランス | `whiteBalance` | 0〜4        | 0〜4                 |
 
-## Image controls
+ホワイトバランスは0が自動、1が晴天、2が曇天、3がオフィス、4が家庭照明です。表はアプリが定義する範囲です。実際にはドライバーが報告した項目だけが候補になります。
 
-On every connection the viewer reads the current image format and dimensions, supported ranges
-and current controls. It disables unsupported controls. If the browser cannot find the control characteristics, the viewer
-requests a snapshot over the encrypted shutter and image channel. This handles cached service
-layouts without removing the pairing. If no reply arrives within three seconds, the viewer
-keeps capture available. Older devices without these characteristics
-can still send JPEGs using the original one-byte shutter command. The viewer shows decoded dimensions
-after reception. Format and resolution are read-only.
+**表示倍率** はブラウザ内で100〜400%を25%刻みで変更できます。100%では実寸を上限に画面幅に収め、拡大後はスクロールして細部を確認できます。出力形式と解像度は読み取り専用です。
 
-The expandable **カメラからの受信情報** panel separates the camera’s reported output from the latest decoded frame dimensions and JPEG byte count. It shows supported ranges and values read on connection and after writes. Pending slider edits leave these values unchanged.
+## モジュール構成
 
-The M12 adapter intersects the OV3660 ranges below with the keys reported by `camera.configuration`.
+| 層           | 実装                                                                                                           | 責務                                                                               |
+| ------------ | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| カメラアプリ | [main.js](main.js)・[main.c](main.c)・[manifest.json](manifest.json)                                           | 機種ごとの画像形式と設定範囲を選択し、フレームを供給。GC0308搭載機のJPEG変換を担当 |
+| BLEサーバー  | [CameraServer.js](../../modules/camera/CameraServer.js)・[CameraServer.c](../../modules/camera/CameraServer.c) | 広告、接続、暗号化、GATT要求、分割転送、接続間隔の調整                             |
+| 通信データ   | [protocol.js](../../modules/camera/protocol.js)                                                                | UUID、設定の検証、画像情報とパケットの符号化                                       |
+| ブラウザ     | [index.html](web/index.html)・[viewer.mjs](web/viewer.mjs)                                                     | 接続、撮影の進行、ライブ制御、デコード、拡大、保存                                 |
+| 設定と受信   | [controls.mjs](web/controls.mjs)・[metadata.mjs](web/metadata.mjs)・[receiver.js](web/receiver.js)             | 対応項目の判定、設定の読み戻し、互換経路、分割データの復元                         |
 
-| Control       | Range                                       |
-| ------------- | ------------------------------------------- |
-| Brightness    | −3…3                                        |
-| Contrast      | −3…3                                        |
-| Saturation    | −4…4                                        |
-| Sharpness     | −3…3                                        |
-| Denoise       | 0…8                                         |
-| White balance | 0 auto, 1 sunny, 2 cloudy, 3 office, 4 home |
+## ファームウェアの公開API
 
-**接続時に戻す** restores the slider values read at connection time. Before the next shot (including
-live frames), the viewer writes only changed values and verifies them by reading them back.
-The M12 applies changes with `camera.configure()` and skips three frames to drain queued images.
-**保存** saves the last received JPEG. Sliders do not edit existing images.
+[カメラモジュール](../../modules/camera/README.md)はESP32向けのBLEペリフェラルです。[アプリのマニフェスト](manifest.json)で `../../modules/camera` を読み込みます。公開されているインポート名は `moddablue/camera` と `moddablue/camera/protocol` です。
 
-To use another JPEG camera, supply its own adapter and ranges as described in the
-[camera module](../../modules/camera/README.md). The viewer selects devices by service UUID.
+### 最小構成
 
-Both modes use 320×240 JPEGs. The example sets `defines.camera.jpeg_quality` to 28 in
-`manifest.json` to reduce the number of BLE packets per frame. Higher values increase compression
-and reduce detail. Set it to 12 to restore the previous quality, then rebuild and flash.
+JPEGを直接出力できるカメラ向けの例です。設定用のコールバックを省略すると、撮影と画像情報の取得だけを利用できます。
 
-For FPS comparisons, wait at least eight seconds after pairing before starting live mode.
-Check the serial console for the two `BLE Camera` interval samples in microseconds. A zero request
-status means the request was submitted. The second sample shows the actual interval at that time.
+```js
+import Camera from "embedded:io/image/in/camera";
+import CameraServer from "moddablue/camera";
 
-The camera runs continuously. Only a requested frame is transmitted. A slow transfer may take several
-seconds. If pairing was still in progress on the first write, retry after pairing completes.
-After a timeout (60 seconds), retry or disconnect and reconnect.
+const camera = new Camera({
+	width: 320,
+	height: 240,
+	imageType: "jpeg",
+	format: "buffer/disposable",
+	onReadable() {
+		const frame = camera.read();
+		if (frame) server.offer(frame);
+	},
+});
+const server = new CameraServer({
+	frameInfo: { imageType: "jpeg", width: camera.width, height: camera.height },
+});
+camera.start();
+```
 
-Use in a controlled environment. Any nearby central can initiate pairing when the camera is advertising.
-See [pairing and packet format](../../modules/camera/README.md).
+### `new CameraServer(options)`
+
+起動時に1つ生成します。オプションを省略した場合も撮影要求を受け付けます。
+
+| オプション          | 型・既定値                             | 動作                                                                                                            |
+| ------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `deviceName`        | 文字列、既定値 `BLE Camera`            | NULを含まないUTF-8で1〜29バイト。8バイトまでは主広告、それを超える場合はスキャン応答に格納。GAPの機器名にも使用 |
+| `frameInfo`         | `{ imageType, width, height }`         | 転送するJPEGの情報。形式は `"jpeg"`。幅と高さは各1〜65535の整数。両方0なら不明。省略時はJPEG・寸法不明          |
+| `controls`          | `{ [key]: { min, max } }`、既定値 `{}` | 上表のキーと上下限を指定。両端を含む−128〜127の整数で、最小値は最大値以下                                       |
+| `readConfiguration` | `() => Record<string, number>`         | 現在の設定値を同期的に返す。未対応のキーや範囲外の値は送信されない                                              |
+| `onConfigure`       | `(changes) => void`                    | 検証済みの変更項目だけを受け取り、同期的にセンサーに適用する                                                    |
+| `log`               | `(message) => void`、省略可            | 広告開始、接続、暗号化、対応項目の読み取り、互換経路の利用、画像転送完了時の計測値、切断を記録する              |
+
+`controls` に項目がある場合、2つの設定コールバックが必須です。両方が関数として揃わなければ `TypeError`、不正な機器名・画像情報・設定キー・範囲には `RangeError` が発生します。
+
+### `server.offer(frame, encode?)`
+
+カメラから受け取った解放可能なフレームを渡します。戻り値は `undefined` です。**呼び出し後はサーバーがフレームを管理するため、呼び出し側では再利用や解放をしません。**
+
+- `offer(frame)` はJPEG用です。転送するフレームは送信完了または中止時に解放します。
+- `offer(frame, encode)` は生画像用です。撮影要求が待機中のときだけ `encode(frame)` を同期実行し、JPEGの `ArrayBuffer` を受け取ります。変換元は例外発生時も解放します。
+- 未要求のフレームと転送中に届いた次のフレームはすぐに解放します。有効なJPEGの長さは1〜65,535バイトです。直接渡したJPEGが範囲外なら要求を中止し、変換結果が空または範囲外なら次のフレームを待ちます。
+
+## ブラウザの内部API
+
+| 呼び出し                                          | 入出力と役割                                                                                                            |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `createControls(select)`                          | DOM要素の検索関数を受け取り、`load`、`apply`、`clear` を返す                                                            |
+| `controls.load(camera, service, active, request)` | GATTサービスとUUIDを使って設定を取得。接続が有効かを `active()` で確認し、互換経路では `request()` の画像情報も返す     |
+| `controls.apply()`                                | 変更があれば書き込みと照合を行うPromiseを返す。変更がなければ `undefined`                                               |
+| `controls.clear(message?)`                        | 接続先の設定情報を破棄し、画質調整を無効にする                                                                          |
+| `snapshot(command, data, settings?)`              | ShutterとImageを使い、`info`、`limits`、`values` を各 `DataView` として非同期に返す                                     |
+| `new Receiver(id).push(view)`                     | 同じ受信インスタンスにパケットを順に渡す。完成時は `Uint8Array`、途中または別IDなら `undefined`。不正な長さや位置は例外 |
+
+## BLE通信仕様
+
+ブラウザはサービスUUIDで検索します。以下のUUIDはすべて末尾に `-9392-4c9b-867e-c4f397854210` が付きます。詳細は[モジュールの通信仕様](../../modules/camera/README.md#wire-protocol)を参照してください。
+
+| UUID先頭   | 名称          | 操作                             | 内容                                         |
+| ---------- | ------------- | -------------------------------- | -------------------------------------------- |
+| `a21f0100` | Camera        | Primary Service                  | 機器検索用サービス                           |
+| `a21f0101` | Shutter       | 暗号化・応答付き書き込み         | 撮影IDまたは互換経路の要求                   |
+| `a21f0102` | Image         | Indicate                         | 分割されたJPEGまたは設定情報                 |
+| `a21f0103` | Capabilities  | 暗号化読み取り                   | バージョン、以降は項目ID・最小値・最大値の組 |
+| `a21f0104` | Configuration | 暗号化読み取り・応答付き書き込み | バージョン、以降は項目ID・値の組             |
+| `a21f0105` | Image Info    | 暗号化読み取り                   | バージョン、形式、幅、高さ                   |
+
+### データ例
+
+以下は16進表記です。バージョンは1、項目IDは符号なし8ビット、設定値と範囲は符号付き8ビットです。幅・高さ・位置・全長はリトルエンディアンの16ビット整数です。
+
+| 用途               | バイト列                 | 意味                                                             |
+| ------------------ | ------------------------ | ---------------------------------------------------------------- |
+| 画像情報           | `01 01 40 01 F0 00`      | JPEG、幅320、高さ240                                             |
+| 対応範囲の例       | `01 02 FE 02`            | コントラストのみ、−2〜2                                          |
+| 設定変更           | `01 02 FF`               | コントラストを−1に変更                                           |
+| 撮影要求           | `07`                     | 撮影ID 7の画像を要求                                             |
+| 画像の先頭         | `07 00 00 4F 0C FF D8 …` | ID 7、位置0、全長3,151バイト。先頭5バイトに続く `FF D8` からJPEG |
+| 互換経路の読み取り | `00 01`                  | 設定と画像情報をまとめて要求                                     |
+| 互換経路の設定変更 | `00 01 02 FF`            | コントラストを−1に変更し、適用後の設定を要求                     |
+
+互換経路の応答は、ID 0のパケットを復元してから、Image Info（6バイト）、Capabilitiesの長さ（1バイト）、Capabilities本体、Configuration本体の順に読み取ります。
+
+## 処理シーケンス
+
+静止画とライブ表示で同じ転送処理を使います。ライブ表示は1枚のJPEGをデコードするたびに、ブラウザが次の1枚を要求する仕組みです。
+
+### 1. 起動と接続
+
+```mermaid
+sequenceDiagram
+    participant B as ブラウザ
+    participant OS as 端末のBLEスタック
+    participant F as ファームウェア
+    participant C as カメラ
+    F->>C: 320×240 で初期化
+    C-->>F: センサー情報・設定の現在値
+    F->>F: 対応項目と範囲を決定し、GATTサーバーを作成
+    F->>C: camera.start() で連続取得を開始
+    F-->>OS: BLE準備完了後にサービスUUIDを広告
+    B->>OS: 「接続」でサービスUUIDを指定して検索
+    OS->>F: アクティブスキャン
+    F-->>OS: スキャン応答で BLE Camera を通知
+    B->>OS: 選択した機器にGATT接続
+    OS->>F: 接続
+    F->>F: 広告を停止
+    OS->>F: 必要に応じてペアリングし、リンクを暗号化
+    B->>F: Shutter と Image を取得
+    B->>F: Image の Indicate を購読
+    B->>B: 設定と画像情報の取得へ
+```
+
+- 接続は同時に1台まで。暗号化は接続時に開始し、サービス探索と並行する場合がある。Shutterへの書き込みと設定情報へのアクセスには暗号化が必要。
+- 暗号化完了の5秒後に接続間隔を測定し、15 msを超えていれば15 msへの変更を1回要求する。さらに3秒後に再測定する。採用する間隔は端末が決める。この処理の完了を待たずに撮影できる。
+- 撮影要求がない間もカメラは動作する。送信に使わないフレームはその場で解放する。
+
+### 2. 設定と画像情報の取得
+
+```mermaid
+sequenceDiagram
+    participant B as ブラウザ
+    participant F as CameraServer
+    B->>F: Capabilities と Configuration を探索
+    alt 設定用の項目が見つかる
+        B->>F: Capabilities を読む
+        F-->>B: 項目ID・最小値・最大値
+        B->>F: Configuration を読む
+        F-->>B: 項目ID・現在値
+        B->>F: Image Info を読む
+        F-->>B: JPEG・幅・高さ
+    else 設定用の項目が見つからない
+        B->>F: Shutter に 0x00 0x01 を書く
+        alt 互換経路に対応
+            F-->>B: Image で画像情報・範囲・現在値を返す（ID 0）
+        else 3秒以内に応答が完了しない
+            B->>B: 画質調整を無効にして撮影を許可
+        end
+    end
+    B->>B: 受信情報とスライダーを更新
+```
+
+端末に古いGATT構成が残っている場合でも、ShutterとImageが使えれば互換経路を試せる。ID 0は設定専用で、JPEGとして表示しない。ブラウザの応答待ちは3秒、ファームウェアの設定送信期限は5秒。通常経路でImage Infoだけが取得できなければ、画像の受信後にJPEGから表示サイズを決める。
+
+最小値が最大値より小さく、現在値が範囲内の整数である項目だけ操作できる。「接続時に戻す」はスライダーを接続時の値に戻す。カメラへの反映は次の撮影時に行う。
+
+### 3. 画質変更と撮影
+
+```mermaid
+sequenceDiagram
+    participant B as ブラウザ
+    participant F as CameraServer
+    participant A as カメラアプリ
+    participant C as センサー
+    B->>B: 撮影IDを採番し、60秒のタイマーを開始
+    opt スライダーに変更あり
+        B->>F: 変更した項目だけ送信
+        F->>F: ID・重複・範囲を一括検証
+        F->>A: 有効な変更を onConfigure に渡す
+        A->>C: camera.configure(changes)
+        A->>A: 以降の3フレームを破棄するよう設定
+        F-->>B: 読み戻した現在値
+        B->>B: 受信情報を更新し、変更した値と照合
+    end
+    alt 変更なし、または照合成功
+        B->>F: Shutter に撮影IDを1バイトで書く
+        F->>F: 前の転送を中止し、次のフレームを待つ
+        C-->>A: 破棄対象を除いた次のフレーム
+        A->>F: offer でフレームを渡す
+        alt AtomS3R-M12
+            F->>F: OV3660のJPEGをそのまま使用
+        else AtomS3R-CAM または CoreS3
+            F->>A: RGB565BEをJPEGに変換
+            A-->>F: JPEGバッファ
+            F->>F: 元のRGB565BEフレームを解放
+        end
+    else 書き込み・読み戻し失敗または値が不一致
+        B->>B: 撮影を中止してエラーを表示
+    end
+```
+
+通常経路ではConfigurationへの書き込み後に同じ項目を読み直す。互換経路では設定データの先頭にID 0を付けてShutterに書き、Imageで返る現在値を使う。どちらも不正な設定はまとめて拒否する。書き込みが完了しただけでは反映済みと判断しない。
+
+GC0308搭載機では転送する1枚だけをソフトウェアで変換する。変換結果が空または65,535バイトを超える場合は、要求の期限内に次のフレームを試す。M12では送信完了または中止まで元のJPEGフレームを保持する。
+
+### 4. 分割転送とライブ表示
+
+```mermaid
+sequenceDiagram
+    participant F as CameraServer
+    participant OS as 端末のBLEスタック
+    participant B as ブラウザ
+    loop JPEGの末尾まで
+        F->>OS: Image の Indicate で1パケット送信
+        OS-->>F: ATT確認応答
+        OS-->>B: characteristicvaluechanged
+        B->>B: 撮影ID・位置・全長を確認して連結
+    end
+    F->>F: 最終確認後に転送を終了し、フレームを解放
+    B->>B: JPEGをデコードし、プレビューと保存先を更新
+    alt ライブ中
+        B->>B: 完了枚数と平均FPSを更新
+        B->>F: 設定変更があれば反映して次の撮影を要求
+    else 静止画
+        B->>B: 次の操作を待つ
+    end
+```
+
+確認応答は端末のBLEスタックが処理する。ファームウェアは応答を待って次のパケットを送る。各パケットの先頭5バイトは撮影ID、開始位置、JPEG全長。撮影IDは1〜255を循環し、位置と全長は各2バイトのリトルエンディアン。例えば書き込み可能長が244バイトなら、画像部分は最大239バイトになる。
+
+- **表示**　接続時の出力情報を初期サイズに使い、受信後はデコードした実寸を優先する。表示倍率は100〜400%で、次の画像でも維持する。
+- **保存**　最後に表示したJPEGをそのまま保存する。ファイル名は最終パケット受信時の端末の現地時刻を使った `camera-YYYYMMDD-HHmmss-SSS.jpg`。拡大率は保存画像に影響しない。
+- **平均FPS**　ライブ開始からのデコード完了枚数を経過秒数で割る。設定反映やBLE転送にかかった時間も含む。
+
+### 5. 停止・エラー・切断
+
+| きっかけ                               | ブラウザ                                                     | ファームウェア                                                                             |
+| -------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| ライブ停止                             | 受信中の要求を破棄し、遅れて届く画像やデコード結果を無視する | 停止専用のコマンドは届かない。進行中の転送は完了・次の要求・切断・エラー・期限切れまで続く |
+| 別の撮影ID                             | そのパケットを無視する                                       | 新しい有効な要求を受けると前の処理を中止する                                               |
+| 位置の欠落・全長の不一致・デコード失敗 | ライブを終了し、直前の正常な画像を残す                       | ブラウザの復元エラーは通知されない                                                         |
+| タイムアウト                           | 設定反映を含む撮影開始から60秒で待機を終了する               | 撮影要求を受理してから60秒で転送を中止する。送信エラーや購読解除でも中止する               |
+| BLE切断                                | 受信処理と設定情報をクリアし、最後の画像と保存リンクを残す   | 転送と接続間隔のタイマーを解除し、広告を再開する                                           |
+
+## カメラの追加
+
+1. [manifest.json](manifest.json)で対象ボードとカメラドライバーを選びます。AtomS3R-CAMとCoreS3は [gc0308.json](gc0308.json) を共用し、 `softwareJPEG` と `software_jpeg` を有効にしています。
+2. [main.js](main.js)で入力形式を選びます。JPEGを出力できるセンサーはそのまま渡し、生画像のセンサーには同期エンコーダーを用意します。[GC0308用の変換処理](main.c)は320×240のRGB565BE専用です。
+3. `frameInfo` にはブラウザが受け取るJPEGの寸法を指定します。設定範囲は対象センサーに合わせ、ドライバーから読み戻せる項目だけを `controls` に登録します。
+4. 設定変更後に古い画像が残る場合は、アプリ側で必要な枚数を破棄します。現行の3機種は3枚です。
+5. 既存の6項目とJPEG転送形式を使う場合は、同じブラウザで接続できます。新しい設定項目を追加する場合は[項目IDの定義](../../modules/camera/protocol.js)、[ブラウザのキー](web/controls.mjs)、[画面](web/index.html)を合わせて更新します。
+
+## 動作確認とトラブル対処
+
+USBシリアルを115200 baudで開き、機器をリセットします。起動時は `BLE Camera starting`、センサー名・JPEG寸法・検出した設定項目、`BLE Camera advertising BLE Camera` の順に確認します。
+
+| 症状                     | 確認すること                                                                                                                                          |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 接続候補が見つからない   | 広告開始ログとPCのBluetoothを確認します。別端末が接続中は広告が止まります。                                                                           |
+| 接続できても撮影できない | `connected` と `encrypted` のログを確認します。ペアリング処理が終わってから再撮影します。                                                             |
+| 画像は届くが設定できない | 起動時の `controls=`、接続後の `capabilities read` または `metadata via shutter` を確認します。旧ファームウェアでは撮影だけ利用できる場合があります。 |
+| 設定が反映されない       | 撮影後に `configured` のログと「現在値」を照合します。読み戻しに失敗した場合は再接続します。                                                          |
+| 途中で止まる             | 60秒でタイムアウトしたら再撮影します。繰り返す場合は切断し、再接続します。                                                                            |
+
+FPSを比較するときは暗号化から8秒以上待ち、`initial` と `current` の接続間隔を確認します。単位はマイクロ秒です。`request 15 ms` の `status=0` は要求の送信に成功したことを示します。実際に採用された間隔は `current` で確認します。
+
+M12の圧縮設定は `manifest.json` の `defines.camera.jpeg_quality` で、既定値は28です。値を上げると圧縮が強まり、12に下げると細部を残しやすくなります。GC0308搭載機は `main.c` の `fmt2jpg` に品質50を渡します。両者の品質値は別の尺度です。変更した場合は再ビルドと書き込みが必要です。
+
+### フレームごとの計測
+
+USBシリアルに、最後のパケットの確認応答を受けた画像ごとに1行出力します。設定応答や中止した転送は含みません。
+
+```text
+BLE Camera frame id=4 bytes=3134 wait_ms=15 encode_ms=68 ble_ms=425 total_ms=508
+```
+
+| 項目           | 計測範囲                                                                                                         |
+| -------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `id` / `bytes` | 撮影IDとJPEG本体のバイト数。パケットヘッダーを除く                                                               |
+| `wait_ms`      | 撮影要求の受理から転送準備開始までの時間からソフトウェア変換時間を引いた値。次のフレーム待ちやバッファ処理を含む |
+| `encode_ms`    | ソフトウェアJPEG変換の累計時間。M12はセンサー内の圧縮時間を分離できないため `sensor` と表示                      |
+| `ble_ms`       | 先頭パケットの作成開始から最終Indicateの確認コールバックまで                                                     |
+| `total_ms`     | 撮影要求の受理から最終確認まで。設定書き込みとブラウザのデコードを除く                                           |
+
+ブラウザの「カメラからの受信情報」では、同じ撮影IDで「撮影要求から受信完了」と「画像デコード」を確認できます。前者はShutterの書き込み開始から最後のパケットの復元まで、後者はBlobの作成からデコード完了までです。ファームウェアとブラウザでは計測区間が重なるため、両者を合算しません。撮影IDは255の次に1へ戻ります。
+
+**AtomS3R-CAMでの実測例**　MacのCoreBluetoothで1枚ずつ要求し、ImageIOで320×240のJPEGを10枚連続でデコードしました。合計5.229秒で1.91 FPSでした。1枚あたり平均3,154バイト、待ち時間17.7 ms、JPEG変換68.2 ms、BLE転送435.2 ms、ファームウェア合計521.1 msです。接続間隔は30 msから15 msに変更されました。被写体や接続条件で変動し、ChromeでのFPSとは異なる場合があります。
+
+### 開発時の検証
+
+リポジトリのルートで次のコマンドを実行します。
+
+```sh
+npm run check
+npm run typecheck
+node --test tests/unit/camera*.test.mjs
+```
+
+テストではパケットの復元、設定値の検証、互換経路、ライブ停止、倍率変更、要求時だけのエンコードを確認します。実機では各機種を接続し、静止画、ライブ中の設定変更、停止、保存、再接続を確認します。
