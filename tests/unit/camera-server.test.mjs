@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import test from "node:test";
+import { service } from "../../modules/camera/protocol.js";
 
 register("../resolve.mjs", import.meta.url, {
 	data: {
@@ -10,6 +11,7 @@ register("../resolve.mjs", import.meta.url, {
 		timer: "data:text/javascript,export default {set:(f,d)=>setTimeout(f,d),clear:t=>clearTimeout(t)}",
 	},
 });
+ArrayBuffer.fromString ??= (text) => new TextEncoder().encode(text).buffer;
 const { default: CameraServer } = await import("../../modules/camera/CameraServer.js");
 
 test("camera waits for indication confirmation and ignores late completion after disconnect", async (t) => {
@@ -17,7 +19,7 @@ test("camera waits for indication confirmation and ignores late completion after
 	const server = new CameraServer();
 	const options = globalThis.cameraOptions;
 	Reflect.deleteProperty(globalThis, "cameraOptions");
-	const [command, image] = options.services[0].characteristics;
+	const [command, image] = options.services.find((entry) => entry.uuid === service).characteristics;
 	const packets = [];
 	let confirm;
 	const peer = {
@@ -75,4 +77,95 @@ test("connection tuning runs once after encryption and stops on disconnect", (t)
 	options.onDisconnect(peer);
 	t.mock.timers.tick(8000);
 	assert.equal(calls.length, 2);
+});
+
+test("pairing and advertising use the same camera name", () => {
+	new CameraServer();
+	const options = globalThis.cameraOptions;
+	Reflect.deleteProperty(globalThis, "cameraOptions");
+	const gap = options.services.find((entry) => entry.uuid === "1800");
+	const name = gap.characteristics.find((entry) => entry.uuid === "2a00");
+	assert.equal(new TextDecoder().decode(name.value), "BLE Cam");
+	const names = [];
+	options.startAdvertising = (ad) => names.push(ad.name);
+	options.stopAdvertising = () => {};
+	options.onReady();
+	const peer = {};
+	options.onConnect(peer);
+	options.onDisconnect(peer);
+	assert.deepEqual(names, ["BLE Cam", "BLE Cam"]);
+});
+
+test("camera advertises sensor-specific limits and validates partial writes atomically", () => {
+	const values = { brightness: 1, denoise: 4 };
+	const changes = [];
+	new CameraServer({
+		deviceName: "Cam B",
+		controls: { brightness: { min: -2, max: 2 }, denoise: { min: 0, max: 8 } },
+		readConfiguration: () => values,
+		onConfigure(patch) {
+			changes.push(patch);
+			Object.assign(values, patch);
+		},
+	});
+	const options = globalThis.cameraOptions;
+	Reflect.deleteProperty(globalThis, "cameraOptions");
+	const [, , caps, config] = options.services.find((entry) => entry.uuid === service).characteristics;
+	const peer = {};
+	options.stopAdvertising = () => {};
+	options.onConnect(peer);
+	assert.deepEqual([...caps.onRead()], [1, 1, 254, 2, 5, 0, 8]);
+	assert.deepEqual([...config.onRead()], [1, 1, 1, 5, 4]);
+	config.onWrite(Uint8Array.of(1, 1, 0).buffer, {});
+	for (const bytes of [[1, 1, 3], [1, 1, 0, 5, 9], [1, 1, 0, 1, 1], [2, 1, 0], [1, 2, 1], [1, 5], [1]])
+		config.onWrite(Uint8Array.from(bytes).buffer, peer);
+	assert.deepEqual(changes, []);
+	config.onWrite(Uint8Array.of(1, 1, 254).buffer, peer);
+	assert.deepEqual(changes, [{ brightness: -2 }]);
+	assert.deepEqual([...config.onRead()], [1, 1, 254, 5, 4]);
+});
+
+test("cached GATT layout supports fragmented metadata and configuration readback", async () => {
+	const { snapshot } = await import("../../examples/camera-ble/web/metadata.mjs");
+	const values = { brightness: 0 };
+	new CameraServer({
+		frameInfo: { imageType: "jpeg", width: 320, height: 240 },
+		controls: { brightness: { min: -3, max: 3 } },
+		readConfiguration: () => values,
+		onConfigure: (patch) => Object.assign(values, patch),
+	});
+	const options = globalThis.cameraOptions;
+	Reflect.deleteProperty(globalThis, "cameraOptions");
+	const [command, image] = options.services[1].characteristics;
+	let listener;
+	const peer = {
+		maximumWrite: 16,
+		notify(_, bytes, done) {
+			listener({ target: { value: new DataView(bytes.buffer) } });
+			done(0);
+		},
+	};
+	options.stopAdvertising = () => {};
+	options.onConnect(peer);
+	image.onSubscribe(peer);
+	const data = {
+		addEventListener(_, fn) {
+			listener = fn;
+		},
+		removeEventListener() {
+			listener = undefined;
+		},
+	};
+	const shutter = {
+		async writeValueWithResponse(bytes) {
+			command.onWrite(bytes.buffer, peer);
+		},
+	};
+	const initial = await snapshot(shutter, data);
+	assert.equal(initial.info.getUint16(2, true), 320);
+	assert.equal(initial.limits.getInt8(2), -3);
+	assert.equal(initial.values.getInt8(2), 0);
+	const changed = await snapshot(shutter, data, Uint8Array.of(1, 1, -2));
+	assert.equal(changed.values.getInt8(2), -2);
+	assert.equal(listener, undefined);
 });

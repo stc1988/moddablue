@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Receiver } from "../../examples/camera-m5atom-s3r-m12/web/receiver.js";
-import { packet } from "../../modules/camera/protocol.js";
+import { Receiver } from "../../examples/camera-ble/web/receiver.js";
+import { encodeImageInfo, packet } from "../../modules/camera/protocol.js";
 
 test("camera packets round-trip at minimum and preferred MTU", () => {
 	for (const limit of [20, 244]) {
@@ -25,4 +25,11 @@ test("camera receiver ignores stale IDs and rejects gaps and size changes", () =
 	assert.throws(() => receiver.push(part(2, 16)));
 	assert.throws(() => receiver.push(part(2, 15, 39)));
 	assert.throws(() => receiver.push(new DataView(new ArrayBuffer(5))));
+});
+
+test("image metadata reports current JPEG dimensions in little endian", () => {
+	assert.deepEqual([...encodeImageInfo({ imageType: "jpeg", width: 320, height: 240 })], [1, 1, 64, 1, 240, 0]);
+	assert.deepEqual([...encodeImageInfo()], [1, 1, 0, 0, 0, 0]);
+	assert.throws(() => encodeImageInfo({ imageType: "raw", width: 320, height: 240 }));
+	assert.throws(() => encodeImageInfo({ width: 65536, height: 240 }));
 });

@@ -1,11 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { image, packet, service, shutter } from "../../modules/camera/protocol.js";
+import {
+	capabilities,
+	configuration,
+	encodeImageInfo,
+	image,
+	imageInfo,
+	packet,
+	service,
+	shutter,
+} from "../../modules/camera/protocol.js";
 
 test("live viewer requests one frame at a time and ignores late data after stop", async (t) => {
 	const ui = {};
 	const writes = [];
+	const settings = [];
 	let receive;
+	let cached = false;
 	const data = {
 		async startNotifications() {},
 		addEventListener(_, handler) {
@@ -15,17 +26,43 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	};
 	const command = {
 		async writeValueWithResponse(bytes) {
-			if (bytes.length === 3) {
-				writes.push([...bytes]);
+			if (bytes[0] === 0) {
+				if (!cached) return;
+				if (bytes.length > 2) assert.deepEqual([...bytes], [0, 1, 1, 254]);
+				const payload = Uint8Array.of(1, 1, 64, 1, 240, 0, 4, 1, 1, 253, 3, 1, 1, bytes[3] ?? 0);
+				receive({ target: { value: new DataView(packet(payload, 0, 0, 244).buffer) } });
 				return;
 			}
+			assert.equal(bytes.length, 1);
 			const [id] = bytes;
 			writes.push(id);
 		},
 	};
+	let current = [1, 1, 1, 2, 0, 3, 0];
+	const config = {
+		async readValue() {
+			return new DataView(Uint8Array.from(current).buffer);
+		},
+		async writeValueWithResponse(bytes) {
+			settings.push([...bytes]);
+			current = [...bytes];
+		},
+	};
+	const limits = {
+		async readValue() {
+			return new DataView(Uint8Array.of(1, 1, -3, 3, 2, -3, 3, 3, -4, 4).buffer);
+		},
+	};
+	const info = {
+		async readValue() {
+			return new DataView(encodeImageInfo({ imageType: "jpeg", width: 640, height: 480 }).buffer);
+		},
+	};
 	const camera = {
 		async getCharacteristic(uuid) {
-			return { [image]: data, [shutter]: command }[uuid];
+			return { [imageInfo]: info, [capabilities]: limits, [configuration]: config, [image]: data, [shutter]: command }[
+				uuid
+			];
 		},
 	};
 	const gatt = {
@@ -41,11 +78,25 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	const device = { gatt, addEventListener() {}, removeEventListener() {} };
 	globalThis.document = {
 		querySelector(key) {
-			ui[key] ??= { hidden: true, setAttribute() {} };
+			ui[key] ??= {
+				hidden: true,
+				style: {
+					setProperty(key, value) {
+						this[key] = value;
+					},
+				},
+				value: "0",
+				get valueAsNumber() {
+					return Number(this.value);
+				},
+				setAttribute() {},
+			};
 			return ui[key];
 		},
 	};
 	globalThis.Image = class {
+		naturalWidth = 320;
+		naturalHeight = 240;
 		async decode() {}
 	};
 	Object.defineProperty(navigator, "bluetooth", {
@@ -62,41 +113,112 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 		Reflect.deleteProperty(globalThis, "document");
 		Reflect.deleteProperty(globalThis, "Image");
 	});
-	await import("../../examples/camera-m5atom-s3r-m12/web/viewer.mjs");
+	await import("../../examples/camera-ble/web/viewer.mjs");
 	const live = ui["#live"],
 		shoot = ui["#shoot"];
+	assert.equal(ui["#brightness"].disabled, true);
 	await ui["#connect"].onclick();
+	assert.equal(ui["#format"].textContent, "JPEG · 640 × 480");
+	assert.equal(ui.figure.style.width, "640px");
+	assert.equal(ui.figure.style.aspectRatio, "640 / 480");
+	assert.equal(ui["#brightness"].value, "1");
+	assert.equal(ui["#brightness"].min, "-3");
+	assert.equal(ui["#reported-format"].textContent, "JPEG · 640 × 480");
+	assert.equal(ui["#brightness-range"].textContent, "-3 〜 3");
+	assert.equal(ui["#denoise-range"].textContent, "非対応");
+	assert.equal(ui["#contrast-reported"].textContent, "0");
+	assert.equal(ui["#denoise"].disabled, true);
+	assert.equal(ui["#saturation"].max, "4");
 	t.after(() => {
 		if (!live.disabled) ui["#connect"].onclick();
 	});
 	const deliver = (id, offset) =>
 		receive({ target: { value: new DataView(packet(new Uint8Array(30), id, offset, 20).buffer) } });
 	live.onclick();
+	assert.match(ui.p.textContent, /応答待ち/);
 	assert.equal(shoot.disabled, true);
 	await deliver(1, 0);
+	assert.match(ui.p.textContent, /15 \/ 30 bytes/);
 	assert.deepEqual(writes, [1]);
+	ui["#brightness"].value = "-3";
+	ui["#contrast"].value = "2";
+	ui["#saturation"].value = "-4";
+	ui["#contrast"].oninput();
+	assert.equal(ui["#brightness-reported"].textContent, "1");
+	assert.equal(ui["#contrast-value"].value, "+2");
+	let now = new Date(2026, 0, 2, 3, 4, 5, 6).getTime();
+	t.mock.method(Date, "now", () => now);
 	const decoding = deliver(1, 15);
 	assert.deepEqual(writes, [1]);
 	await decoding;
+	assert.equal(ui.figure.style.width, "320px");
+	assert.equal(ui.figure.style.aspectRatio, "320 / 240");
+	assert.equal(ui["#brightness-reported"].textContent, "-3");
+	assert.equal(ui["#last-frame"].textContent, "320 × 240 · 30 B");
+	assert.equal(ui["#reported-format"].textContent, "JPEG · 640 × 480");
 	assert.deepEqual(writes, [1, 2]);
+	assert.deepEqual(settings, [[1, 1, 253, 2, 2, 3, 252]]);
+	ui["#reset"].onclick();
+	assert.equal(ui["#brightness-reported"].textContent, "-3");
+	assert.equal(ui["#contrast-value"].value, "0");
 	const photo = ui.img.src;
+	const zoom = ui["#zoom"];
+	assert.equal(zoom.value, "100");
+	zoom.value = "200";
+	zoom.oninput();
+	assert.equal(ui.figure.style.width, "640px");
+	assert.equal(ui.figure.style["--zoom"], "2");
+	assert.equal(ui["#zoom-value"].value, "200%");
+	assert.equal(ui.a.href, photo);
+	assert.equal(ui.a.download, "camera-20260102-030405-006.jpg");
+	now++;
 	assert.match(photo, /^blob:/);
 	await deliver(2, 0);
 	live.onclick();
 	await deliver(2, 15);
 	assert.equal(ui.img.src, photo);
+	assert.equal(ui.a.download, "camera-20260102-030405-006.jpg");
 	assert.equal(shoot.disabled, false);
 	await shoot.onclick();
+	assert.equal(ui["#brightness-reported"].textContent, "1");
+	assert.deepEqual(settings[1], [1, 1, 1, 2, 0, 3, 0]);
 	await deliver(3, 0);
 	await deliver(3, 15);
+	assert.equal(ui.figure.style.width, "640px");
+	zoom.value = "100";
+	zoom.oninput();
+	assert.equal(ui.figure.style.width, "320px");
 	assert.deepEqual(writes, [1, 2, 3]);
 	assert.notEqual(ui.img.src, photo);
+	assert.equal(ui.a.download, "camera-20260102-030405-007.jpg");
 	live.onclick();
 	for (let offset = 0; offset < 956; offset += 239) {
 		await receive({ target: { value: new DataView(packet(new Uint8Array(1500), 4, offset, 244).buffer) } });
 	}
 	await ui["#connect"].onclick();
 	assert.equal(live.disabled, true);
+	assert.equal(ui["#last-frame"].textContent, "—");
+	assert.equal(ui["#reported-format"].textContent, "—");
+	assert.equal(ui["#brightness-reported"].textContent, "—");
 	await deliver(4, 0);
 	assert.deepEqual(writes, [1, 2, 3, 4]);
+	assert.equal(settings.length, 2);
+	assert.equal(ui["#brightness"].disabled, true);
+	camera.getCharacteristic = async (uuid) => ({ [image]: data, [shutter]: command })[uuid];
+	await ui["#connect"].onclick();
+	assert.match(ui["#hint"].textContent, /設定応答/);
+	assert.equal(ui["#brightness"].disabled, true);
+	assert.equal(shoot.disabled, false);
+	await shoot.onclick();
+	assert.deepEqual(writes, [1, 2, 3, 4, 5]);
+	await ui["#connect"].onclick();
+	cached = true;
+	await ui["#connect"].onclick();
+	assert.equal(ui["#brightness"].disabled, false);
+	assert.equal(ui["#reported-format"].textContent, "JPEG · 320 × 240");
+	ui["#brightness"].value = "-2";
+	await shoot.onclick();
+	assert.equal(ui["#brightness-reported"].textContent, "-2");
+	assert.equal(writes.at(-1), 6);
+	await ui["#connect"].onclick();
 });

@@ -24,7 +24,7 @@ README for its public imports and include example.
 
 | Example                                                                | Service                                  | Target            | Description                                                                             |
 | ---------------------------------------------------------------------- | ---------------------------------------- | ----------------- | --------------------------------------------------------------------------------------- |
-| [`camera-m5atom-s3r-m12`](examples/camera-m5atom-s3r-m12/)             | Custom BLE Camera                        | AtomS3R-M12       | Capture JPEG stills from a Web Bluetooth viewer.                                        |
+| [`camera-ble`](examples/camera-ble/)                                   | Custom BLE Camera                        | AtomS3R-M12       | Capture JPEG stills from a Web Bluetooth viewer.                                        |
 | [`ams-media-player`](examples/ams-media-player/)                       | Apple Media Service (AMS)                | simulator / ESP32 | 240x320 Piu media player. The simulator uses a mock service.                            |
 | [`ancs-notifications`](examples/ancs-notifications/)                   | Apple Notification Center Service (ANCS) | simulator / ESP32 | 240x320 Piu notification viewer with mock data and dismissal actions.                   |
 | [`hid-keyboard`](examples/hid-keyboard/)                               | Human Interface Device (HID)             | simulator / ESP32 | 320x240 touch keyboard with a mock service in the simulator and BLE HID on hardware.    |

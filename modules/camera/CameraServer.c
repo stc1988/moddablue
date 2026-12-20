@@ -3,6 +3,12 @@
 #include "host/ble_gap.h"
 #include <stdio.h>
 
+void xs_camera_log(xsMachine *the)
+{
+	printf("BLE Camera %s\n", xsmcToString(xsArg(0)));
+	fflush(stdout);
+}
+
 // Use the same validated peripheral connection handle as the SDK's central adapter.
 extern uint16_t xs_ble_server_get_conn_handle(xsMachine *the, xsSlot *slot);
 
@@ -15,7 +21,7 @@ void xs_camera_connection_interval(xsMachine *the)
 		return;
 
 	int request = xsmcTest(xsArg(1));
-	printf("M12 BLE %s: interval=%u us latency=%u\n", request ? "initial" : "current",
+	printf("BLE Camera %s: interval=%u us latency=%u\n", request ? "initial" : "current",
 		(unsigned)connection.conn_itvl * 1250, (unsigned)connection.conn_latency);
 	if (!request || !connection.sec_state.encrypted || connection.conn_itvl <= 12)
 		return;
@@ -26,5 +32,5 @@ void xs_camera_connection_interval(xsMachine *the)
 		.supervision_timeout = 400, // 4 seconds in 10 ms units
 	};
 	int result = ble_gap_update_params(handle, &params);
-	printf("M12 BLE request 15 ms: status=%d\n", result);
+	printf("BLE Camera request 15 ms: status=%d\n", result);
 }

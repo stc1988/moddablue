@@ -1,12 +1,25 @@
 # BLE Camera
 
 Include this directory after the Moddable base manifest on ESP32. Import the default class from
-`moddablue/camera`. Construct one `new CameraServer()` at startup. It advertises as **M12 Cam** and
-accepts one connection at a time. Advertising resumes on disconnect.
+`moddablue/camera`. Construct one `new CameraServer()` at startup. The advertising name and the GAP Device Name
+(service 0x1800, characteristic 0x2A00) both use `deviceName` (default **BLE Cam**, 1–8 UTF-8 bytes without NUL). The server accepts one connection at a time. Advertising resumes on disconnect.
 
 Call `server.offer(frame)` for every disposable JPEG buffer from the camera. Ownership transfers to the
 server. It closes unused frames immediately and releases the selected frame after transfer or cancellation.
-See the [M12 example](../../examples/camera-m5atom-s3r-m12/main.js).
+See the [BLE Camera example](../../examples/camera-ble/main.js).
+
+## Camera adapter
+
+Pass these optional constructor settings to support a different JPEG camera.
+
+- Optional `log(message)` receives advertising, connection, encryption, capabilities read, fallback metadata and disconnect events.
+- `frameInfo` reports the active `{ imageType: "jpeg", width, height }` at construction.
+  Dimensions are integers from 1 to 65535. Omitting the option reports unknown dimensions (both zero).
+- `controls` maps supported names to inclusive integer `{ min, max }` ranges within −128…127.
+  It defaults to an empty object. Unknown names or invalid ranges throw.
+- With nonempty controls, supply synchronous `readConfiguration()` returning the current values by
+  name and `onConfigure(changes)` applying only the supplied fields. The adapter should omit
+  unsupported controls and discard any stale frames after a change.
 
 ## Wire protocol
 
@@ -14,11 +27,26 @@ The server requests immediate Just Works pairing and bonding. The shutter requir
 There is no passkey, MITM protection or allowlist. A nearby new central can pair while advertising.
 Use in a controlled environment.
 
-| Attribute | UUID                                 | Operation                     |
-| --------- | ------------------------------------ | ----------------------------- |
-| Camera    | a21f0100-9392-4c9b-867e-c4f397854210 | Primary service               |
-| Shutter   | a21f0101-9392-4c9b-867e-c4f397854210 | Encrypted write with response |
-| Image     | a21f0102-9392-4c9b-867e-c4f397854210 | Indicate                      |
+| Attribute     | UUID                                 | Operation                            |
+| ------------- | ------------------------------------ | ------------------------------------ |
+| Camera        | a21f0100-9392-4c9b-867e-c4f397854210 | Primary service                      |
+| Shutter       | a21f0101-9392-4c9b-867e-c4f397854210 | Encrypted write with response        |
+| Image         | a21f0102-9392-4c9b-867e-c4f397854210 | Indicate                             |
+| Capabilities  | a21f0103-9392-4c9b-867e-c4f397854210 | Encrypted read                       |
+| Configuration | a21f0104-9392-4c9b-867e-c4f397854210 | Encrypted read / write with response |
+| Image Info    | a21f0105-9392-4c9b-867e-c4f397854210 | Encrypted read                       |
+
+The three metadata characteristics start with version byte 1. Control IDs are 1 brightness,
+2 contrast, 3 saturation, 4 sharpness, 5 denoise and 6 whiteBalance. IDs are unsigned bytes.
+Values and limits are signed int8. Record order has no significance.
+
+- Capabilities contains zero or more (ID, minimum, maximum) triples.
+- Configuration reads return (ID, value) pairs for supported, in-range integer values.
+  Write one or more pairs after the version byte. Unsupported or duplicate IDs, invalid lengths,
+  wrong versions and out-of-range values cause the entire write to be ignored. Read back to
+  verify the sensor applied the request. Settings persist across shots until changed or restarted.
+- Image Info contains format byte 1 (JPEG), then width and height as little-endian uint16 values.
+  This is a snapshot of the configured output. There is no format selection operation.
 
 Five seconds after encryption, the ESP32 checks the connection interval. If it exceeds 15 ms,
 the server requests 15 ms with zero peripheral latency and a 4-second supervision timeout once
@@ -36,3 +64,13 @@ ATT payload. The server waits for confirmation of each indication before sending
 Reassemble contiguous bytes from offset zero to the declared length. Ignore other request IDs.
 Unsubscribe, disconnect, transmission error, invalid frame length (outside 1–65535 bytes) or a
 60-second deadline cancels the transfer without an error packet. Retry with a new ID.
+
+### Cached service compatibility
+
+When only Shutter and Image are discoverable, subscribe to Image and write `[0, 1]` to the encrypted
+Shutter to request a snapshot. To update controls, write zero followed by a versioned Configuration
+write instead. The server cancels any current transfer, validates changes as above and returns the
+current snapshot even if the requested values were rejected. The response uses Image framing with
+ID zero and a five-second transfer deadline. Concatenate the six Image Info bytes, one byte giving
+the length of Capabilities, then the full Capabilities and Configuration read records, including
+their version bytes. Wait for the response before issuing the next command.

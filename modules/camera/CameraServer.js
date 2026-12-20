@@ -1,5 +1,15 @@
 import { GATTServer } from "embedded:io/bluetoothle/peripheral";
-import { image, packet, service, shutter } from "moddablue/camera/protocol";
+import {
+	cameraControls,
+	capabilities,
+	configuration,
+	encodeImageInfo,
+	image,
+	imageInfo,
+	packet,
+	service,
+	shutter,
+} from "moddablue/camera/protocol";
 import Timer from "timer";
 
 export default class CameraServer {
@@ -10,7 +20,20 @@ export default class CameraServer {
 	#intervalTimer;
 	#intervalRequested = false;
 
-	constructor() {
+	/**
+	 * @param {{log?: (message: string) => void, deviceName?: string, frameInfo?: {imageType: "jpeg",width:number,height:number}, controls?: Record<string, {min: number, max: number}>,
+	 * readConfiguration?: () => Record<string, number>, onConfigure?: (changes: Record<string, number>) => void}} [options]
+	 */
+	constructor({ log, deviceName = "BLE Cam", frameInfo, controls = {}, readConfiguration, onConfigure } = {}) {
+		if (
+			typeof deviceName !== "string" ||
+			!deviceName ||
+			deviceName.includes("\0") ||
+			ArrayBuffer.fromString(deviceName).byteLength > 8
+		)
+			throw new RangeError("Device name must fit 1–8 advertising bytes");
+		const info = encodeImageInfo(frameInfo);
+		const settings = cameraControls(controls, readConfiguration, onConfigure);
 		const owner = this;
 		const properties = GATTServer.properties;
 		this.#server = new GATTServer({
@@ -18,14 +41,37 @@ export default class CameraServer {
 			security: { bond: true, immediate: true, ioCapabilities: "none" },
 			services: [
 				{
+					uuid: "1800",
+					characteristics: [
+						{
+							uuid: "2a00",
+							properties: properties.read,
+							value: ArrayBuffer.fromString(deviceName),
+						},
+					],
+				},
+				{
 					uuid: service,
 					characteristics: [
 						{
 							uuid: shutter,
 							properties: properties.writeEncrypted,
 							onWrite(buffer, peer) {
-								if (peer !== owner.#peer || !owner.#output || buffer.byteLength !== 1) return;
-								const id = new Uint8Array(buffer)[0];
+								if (peer !== owner.#peer || !owner.#output) return;
+								// Reserved ID zero carries metadata for clients with a cached two-characteristic service.
+								const bytes = new Uint8Array(buffer);
+								if (bytes[0] === 0 && bytes[1] === 1) {
+									owner.#cancel();
+									if (bytes.length > 2) settings.write(bytes.slice(1).buffer);
+									const limits = settings.capabilities;
+									const snapshot = Uint8Array.of(...info, limits.length, ...limits, ...settings.read());
+									log?.("metadata via shutter");
+									owner.#job = { id: 0, timeout: Timer.set(() => owner.#cancel(), 5000) };
+									owner.#send(snapshot);
+									return;
+								}
+								if (buffer.byteLength !== 1) return;
+								const id = bytes[0];
 								if (!id) return;
 								owner.#cancel();
 								owner.#job = { id, timeout: Timer.set(() => owner.#cancel(), 60000) };
@@ -44,11 +90,37 @@ export default class CameraServer {
 								}
 							},
 						},
+						{
+							uuid: capabilities,
+							properties: properties.readEncrypted,
+							onRead() {
+								log?.("capabilities read");
+								return settings.capabilities;
+							},
+						},
+						{
+							uuid: configuration,
+							properties: properties.readEncrypted | properties.writeEncrypted,
+							onRead() {
+								return settings.read();
+							},
+							onWrite(buffer, peer) {
+								if (owner.#peer === peer) settings.write(buffer);
+							},
+						},
+						{
+							uuid: imageInfo,
+							properties: properties.readEncrypted,
+							onRead() {
+								return info;
+							},
+						},
 					],
 				},
 			],
 			onReady() {
-				this.startAdvertising({ flags: 6, name: "M12 Cam", services: [service] });
+				log?.(`advertising ${deviceName}`);
+				this.startAdvertising({ flags: 6, name: deviceName, services: [service] });
 			},
 			onConnect(peer) {
 				if (owner.#peer) {
@@ -56,11 +128,13 @@ export default class CameraServer {
 					return;
 				}
 				owner.#peer = peer;
+				log?.("connected");
 				this.stopAdvertising();
 			},
 			onSecured(peer, state) {
 				if (peer !== owner.#peer || !state.encrypted || owner.#intervalRequested) return;
 				owner.#intervalRequested = true;
+				log?.("encrypted");
 				owner.#intervalTimer = Timer.set(() => {
 					native("xs_camera_connection_interval").call(null, peer, true);
 					owner.#intervalTimer = Timer.set(() => {
@@ -75,15 +149,16 @@ export default class CameraServer {
 				if (owner.#intervalTimer) Timer.clear(owner.#intervalTimer);
 				owner.#intervalTimer = undefined;
 				owner.#intervalRequested = false;
+				log?.("disconnected");
 				owner.#peer = owner.#output = undefined;
-				this.startAdvertising({ flags: 6, name: "M12 Cam", services: [service] });
+				this.startAdvertising({ flags: 6, name: deviceName, services: [service] });
 			},
 		});
 	}
 
 	offer(frame) {
 		const job = this.#job;
-		if (!job || job.frame) {
+		if (!job?.id || job.frame) {
 			frame.close();
 			return;
 		}
@@ -92,7 +167,10 @@ export default class CameraServer {
 			this.#cancel();
 			return;
 		}
-		const bytes = new Uint8Array(frame);
+		this.#send(new Uint8Array(frame));
+	}
+	#send(bytes) {
+		const job = this.#job;
 		let offset = 0;
 		const send = (error) => {
 			if (this.#job !== job) return;
