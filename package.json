@@ -4,6 +4,7 @@
 	"private": true,
 	"description": "Bluetooth Low Energy services and applications built with the Moddable SDK.",
 	"scripts": {
+		"dev:web": "python3 -m http.server 8000 --bind 127.0.0.1 --directory web",
 		"build:sim": "cd examples/ams-media-player && mcconfig -d -m -p sim -t build",
 		"build:ancs:sim": "cd examples/ancs-notifications && mcconfig -d -m -p sim -t build",
 		"build:hid:sim": "cd examples/hid-keyboard && mcconfig -d -m -p sim -t build",
@@ -24,7 +25,7 @@
 		"lint": "biome lint .",
 		"check": "biome check .",
 		"check:write": "biome check --write .",
-		"typecheck": "tsc --noEmit && tsc -p tsconfig.scripts.json",
+		"typecheck": "tsc --noEmit && tsc -p tsconfig.scripts.json && tsc -p tsconfig.web.json",
 		"test": "npm run test:unit && npm run test:integration",
 		"test:xs": "tsc --ignoreConfig --rewriteRelativeImportExtensions --module esnext --target es2022 --rootDir . --outDir dist/xs tests/model.ts && xst -m dist/xs/tests/model.js",
 		"test:unit": "node --experimental-strip-types --import ./tests/paths.mjs --test tests/unit/*.test.mjs",

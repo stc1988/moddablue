@@ -47,6 +47,17 @@ language target and bundler module resolution; the project adds its own import a
 Example manifests use the SDK's default TypeScript target and the current BLE and HTTP module paths.
 Use `npm ci` to install the versions recorded in the lockfile.
 
+### BLE Camera viewer
+
+The [Web Bluetooth viewer](web/) is a static site. From the repository root, run
+`npm run dev:web` with Python 3 installed and open [the local viewer](http://127.0.0.1:8000/)
+in Chrome. See the [camera guide](examples/camera-ble/README.md) for firmware and controls.
+
+For GitHub Pages, select **Settings → Pages → Build and deployment → Source → GitHub Actions**.
+The [Pages workflow](.github/workflows/pages.yml) tests the camera and publishes only `web/`
+on changes to that directory or the workflow on `main`. To deploy manually, run **Publish BLE
+Camera viewer** from **Actions** on `main`. The deployment summary links to the site.
+
 ### AMS media player in the simulator
 
 ```sh
