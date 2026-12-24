@@ -341,9 +341,20 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	assert.match(ui.p.textContent, /欠落 1/);
 	t.mock.timers.tick(3000);
 	await new Promise((resolve) => setImmediate(resolve));
-	assert.equal(ui["#mode"].value, "pull");
-	assert.equal(fast.at(-1)[1], 1);
-	live.onclick();
+	assert.equal(ui["#mode"].value, "mjpeg");
+	assert.equal(fast.at(-1)[1], 2);
+	const retry = fast.at(-1)[2];
+	await deliver(retry, 0);
+	await deliver(retry, 15);
+	assert.equal(ui["#frame-id"].textContent, String(retry));
+	for (let attempt = 0; attempt < 3; attempt++) {
+		await deliver(attempt === 0 ? retry + 1 : fast.at(-1)[2], 15);
+		assert.equal(ui["#mode"].value, "mjpeg");
+		assert.equal(fast.at(-1)[1], attempt < 2 ? 2 : 3);
+	}
+	assert.match(ui.p.textContent, /MJPEG.*停止.*欠け/);
+	assert.equal(ui["#mode"].disabled, false);
+	assert.equal(live.textContent, "ライブ開始");
 	await ui["#connect"].onclick();
 
 	const read = limits.readValue;

@@ -223,7 +223,7 @@ live.onclick = () => {
 		return;
 	}
 	if (liveOutput) liveMode.textContent = "Notify";
-	stream = { start: performance.now(), frames: 0, notify: !!liveOutput, failures: 0, dropped: 0 };
+	stream = { start: performance.now(), frames: 0, notify: !!liveOutput, retries: 0, failures: 0, dropped: 0 };
 	mode.disabled = true;
 	progress.style.visibility = "hidden";
 	live.textContent = "停止";
@@ -314,13 +314,22 @@ function watchPush(session) {
 	clearTimeout(timer);
 	timer = setTimeout(() => {
 		session.dropped++;
-		void endPush(session, "fallback");
+		void retryPush(session, "3秒間データを受信できませんでした");
 	}, 3000);
+}
+
+function retryPush(session, reason) {
+	if (session.push.stopping) return;
+	session.failures = 0;
+	if (++session.retries <= 2) return endPush(session, "restart");
+	return endPush(session, "stop", `MJPEG を停止しました。再試行後も配信できません。${reason}`);
 }
 
 function startPush(session) {
 	shoot.disabled = true;
-	status.textContent = "MJPEG 配信を開始しています…";
+	status.textContent = session.retries
+		? `MJPEG 配信を再試行しています（${session.retries}/2）…`
+		: "MJPEG 配信を開始しています…";
 	liveMode.textContent = "MJPEG · Notify";
 	const push = { count: 0, writing: Promise.resolve(), ready: false };
 	session.push = push;
@@ -341,7 +350,7 @@ function startPush(session) {
 	return push.writing;
 }
 
-async function endPush(session, action = "stop") {
+async function endPush(session, action = "stop", message = "ライブ停止 · 撮影できます。") {
 	const push = session.push;
 	if (!push || push.stopping) return;
 	push.stopping = true;
@@ -359,12 +368,7 @@ async function endPush(session, action = "stop") {
 		id = ((id + 2) % 255) + 1;
 		if (action === "restart") return startPush(session);
 		progress.value = 0;
-		if (action === "fallback") {
-			liveMode.textContent = "Notify（MJPEG から切替 · 1枚ずつ）";
-			mode.value = "pull";
-			return capture();
-		}
-		finish("ライブ停止 · 撮影できます。");
+		finish(message);
 	} catch (error) {
 		if (stream === session) finish(`配信停止に失敗しました。${error.message}`);
 	}
@@ -396,7 +400,7 @@ function advancePush(session, push, frameData) {
 				if (stream === session && !push.stopping) return shutter.writeValueWithResponse(Uint8Array.of(0, 4));
 			})
 			.catch(() => {
-				if (stream === session && !push.stopping) void endPush(session, "fallback");
+				if (stream === session && !push.stopping) void retryPush(session, "継続要求に失敗しました");
 			});
 	}
 	return queuePreview(session, push, frameData);
@@ -429,7 +433,7 @@ async function receive(event) {
 	} catch (error) {
 		if (push) {
 			stream.dropped++;
-			return endPush(stream, "fallback");
+			return retryPush(stream, error.message);
 		}
 		if (stream?.notify) return dropFrame(request);
 		if (request === receiver) finish(`${error.message}。もう一度撮影してください。`);
@@ -460,6 +464,7 @@ async function display({ request, bytes, receivedAt, received }, push = undefine
 		if (stream) {
 			if (!push) clearTimeout(timer);
 			stream.frames++;
+			stream.retries = 0;
 			stream.failures = 0;
 			const fps = (1000 * stream.frames) / (performance.now() - stream.start);
 			status.textContent = `ライブ · ${push ? "MJPEG · Notify" : stream.notify ? "Notify" : "Indicate"} · 欠落 ${stream.dropped} 枚 · 平均 ${fps.toFixed(2)} fps · ${stream.frames} 枚 · ${bytes.length} bytes`;
@@ -471,7 +476,7 @@ async function display({ request, bytes, receivedAt, received }, push = undefine
 		if (push) {
 			if (stream?.push !== push || push.stopping) return;
 			stream.dropped++;
-			if (++stream.failures >= 3) void endPush(stream, "fallback");
+			if (++stream.failures >= 3) void retryPush(stream, "画像をデコードできませんでした");
 			return;
 		}
 		if (stream?.notify) return dropFrame(request);

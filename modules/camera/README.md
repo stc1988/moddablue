@@ -117,9 +117,10 @@ Continuous mode limits each burst to four packets across frame boundaries. A par
 JPEG, while a full burst always incurs one connection interval of pacing. Each scheduled frame and each wait for credit
 has a five-second deadline. Subscription loss, a replacement capture, a metadata request,
 a send error or disconnect also cancels the stream. Stop before writing settings and
-restart with a fresh ID. Ignore late packets after stopping. The viewer falls back to
-individual requests after three seconds without matching data, a reassembly error,
-a credit write failure or three consecutive decode errors.
+restart with a fresh ID. Ignore late packets after stopping. The viewer retries
+MJPEG with a fresh ID after three seconds without matching data, a reassembly error,
+a credit write failure or three consecutive decode errors. A displayed frame resets the retry
+count. After two unsuccessful retries the viewer stops and keeps MJPEG selected.
 
 ### Cached service compatibility
 
