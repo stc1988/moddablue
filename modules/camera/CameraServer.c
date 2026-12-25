@@ -1,3 +1,4 @@
+#include <string.h>
 #include "xsmc.h"
 #include "host/ble_hs.h"
 #include "host/ble_gap.h"
@@ -115,4 +116,13 @@ void xs_camera_connection_interval(xsMachine *the)
 	};
 	int result = ble_gap_update_params(handle, &params);
 	printf("BLE Camera request 15 ms: status=%d\n", result);
+}
+
+void xs_camera_same_prefix(xsMachine *the)
+{
+	void *bytes, *prefix;
+	xsUnsignedValue length, n;
+	xsmcGetBufferReadable(xsArg(0), &bytes, &length);
+	xsmcGetBufferReadable(xsArg(1), &prefix, &n);
+	xsmcSetBoolean(xsResult, n < length && !memcmp(bytes, prefix, n));
 }

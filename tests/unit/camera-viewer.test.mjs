@@ -302,10 +302,15 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	await live.onclick();
 	assert.equal(ui.progress.style.visibility, "hidden");
 	assert.deepEqual(fast.at(-1), [0, 2, 18]);
-	for (const id of [18, 19]) {
-		await deliver(id, 0);
-		await deliver(id, 15);
-	}
+	const beforeGrant = fast.length;
+	await deliver(18, 0);
+	await deliver(18, 15);
+	await deliver(20, 0);
+	assert.equal(fast.length, beforeGrant);
+	await deliver(19, 0);
+	assert.deepEqual(fast.slice(beforeGrant), [[0, 4]]);
+	await deliver(19, 15);
+	assert.equal(fast.length, beforeGrant + 1);
 	assert.match(ui.p.textContent, /MJPEG/);
 	assert.deepEqual(fast.at(-1), [0, 4]);
 	await live.onclick();
@@ -385,4 +390,52 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	await ui["#connect"].onclick();
 	assert.match(ui.p.textContent, /選択されませんでした/);
 	assert.equal(ui["#connect"].disabled, false);
+});
+
+test("normalized sliders accept sensor rounding and preserve pending edits", async () => {
+	const { createControls } = await import("../../web/ble-camera/controls.mjs");
+	const ui = {};
+	const controls = createControls(
+		(key) =>
+			(ui[key] ??= {
+				disabled: true,
+				get valueAsNumber() {
+					return Number(this.value);
+				},
+			}),
+	);
+	const view = (...bytes) => new DataView(Uint8Array.from(bytes).buffer);
+	let current = 50;
+	const writes = [];
+	const camera = {
+		getCharacteristic(uuid) {
+			if (uuid === capabilities) return { readValue: () => view(1, 1, 0, 100) };
+			return {
+				readValue: () => view(1, 1, current),
+				writeValueWithResponse(bytes) {
+					writes.push([...bytes]);
+					current = Math.round(bytes[2] / 25) * 25;
+				},
+			};
+		},
+	};
+	await controls.load(camera, service, () => true);
+	const input = ui["#brightness"];
+	assert.deepEqual([input.min, input.max, ui["#brightness-value"].value], ["0", "100", "50"]);
+	input.value = "71";
+	await controls.apply();
+	assert.equal(input.value, "75");
+	assert.equal(controls.changed(), false);
+	input.value = "1";
+	const applying = controls.apply();
+	input.value = "100";
+	await applying;
+	assert.equal(ui["#brightness-reported"].textContent, "0");
+	assert.equal(controls.changed(), true);
+	await controls.apply();
+	assert.deepEqual(writes, [
+		[1, 1, 71],
+		[1, 1, 1],
+		[1, 1, 100],
+	]);
 });

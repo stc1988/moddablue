@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import { register } from "node:module";
 import test from "node:test";
 import { service } from "../../modules/camera/protocol.js";
+import { Receiver, unpackJPEG } from "../../web/ble-camera/receiver.js";
 
 register("../resolve.mjs", import.meta.url, {
 	data: {
+		deflate:
+			"data:text/javascript,import {deflateRawSync} from 'node:zlib';export default class Deflate {push(b){this.result=deflateRawSync(b)} close(){}}",
 		"moddablue/camera/protocol": "../modules/camera/protocol.js",
 		"embedded:io/bluetoothle/peripheral":
 			"data:text/javascript,export class GATTServer {static properties={};constructor(options){globalThis.cameraOptions=options;} }",
@@ -483,8 +486,10 @@ test("continuous JPEG bounds outstanding frames, wraps IDs and releases on stop"
 	offer();
 	assert.equal(ids.length, 8);
 	t.mock.timers.tick(1);
-	offer();
+	// The frame offered during the pacing delay is ready without another offer.
 	assert.equal(ids.at(-1), 14);
+	offer();
+	assert.equal(ids.at(-1), 15);
 	write(0, 3);
 });
 
@@ -537,4 +542,152 @@ test("continuous JPEG prepares only one frame and ignores completion after stop"
 	t.mock.timers.tick(100);
 	assert.equal(closed, 4);
 	assert.equal(packets.length, 2);
+});
+
+test("adaptive MJPEG shortens pacing and backs off without skipping packets", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	function run(adaptiveMJPEG, blockAt = -1) {
+		const offsets = [];
+		let blocked = false;
+		globalThis.native = (name) => () => {
+			if (name !== "xs_camera_buffers_busy" || blocked || offsets.length !== blockAt) return false;
+			blocked = true;
+			return true;
+		};
+		const server = new CameraServer({ adaptiveMJPEG });
+		const options = globalThis.cameraOptions;
+		Reflect.deleteProperty(globalThis, "cameraOptions");
+		const [command, image, , , , live] = options.services.find((entry) => entry.uuid === service).characteristics;
+		options.startAdvertising = options.stopAdvertising = () => {};
+		options.onReady();
+		const peer = {
+			maximumWrite: 244,
+			notify(channel, value, done) {
+				assert.equal(channel, live);
+				offsets.push(new DataView(value.buffer, value.byteOffset).getUint16(1, true));
+				done(0);
+			},
+		};
+		options.onConnect(peer);
+		image.onSubscribe(peer);
+		live.onSubscribe(peer);
+		command.onWrite(Uint8Array.of(0, 2, 1).buffer, peer);
+		server.offer(Object.assign(new ArrayBuffer(3200), { close() {} }));
+		const counts = [offsets.length];
+		for (let i = 0; i < 6; i++) {
+			t.mock.timers.tick(15);
+			counts.push(offsets.length);
+		}
+		assert.deepEqual(
+			offsets,
+			Array.from({ length: 14 }, (_, i) => i * 239),
+		);
+		command.onWrite(Uint8Array.of(0, 3).buffer, peer);
+		return counts;
+	}
+	assert.deepEqual(run(false), [4, 4, 8, 8, 12, 12, 14]);
+	assert.deepEqual(run(true), [4, 9, 14, 14, 14, 14, 14]);
+	assert.deepEqual(run(true, 5), [4, 5, 5, 9, 14, 14, 14]);
+});
+
+test("adaptive MJPEG holds only the latest sensor JPEG while waiting for credit", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 100 });
+	const server = new CameraServer({ adaptiveMJPEG: true });
+	const options = globalThis.cameraOptions;
+	Reflect.deleteProperty(globalThis, "cameraOptions");
+	const [command, image, , , , live] = options.services.find((entry) => entry.uuid === service).characteristics;
+	options.stopAdvertising = () => {};
+	const sent = [];
+	const peer = {
+		maximumWrite: 244,
+		notify(channel, value, done) {
+			assert.equal(channel, live);
+			sent.push([value[0], value[5]]);
+			done(0);
+		},
+	};
+	options.onConnect(peer);
+	image.onSubscribe(peer);
+	live.onSubscribe(peer);
+	const write = (...bytes) => command.onWrite(Uint8Array.of(...bytes).buffer, peer);
+	let closed = 0;
+	const offer = (n) =>
+		server.offer(
+			Object.assign(Uint8Array.of(n).buffer, {
+				close() {
+					closed++;
+					new Uint8Array(this).fill(0);
+				},
+			}),
+		);
+	write(0, 2, 1);
+	for (const n of [10, 20, 30, 40]) offer(n);
+	assert.equal(closed, 4);
+	assert.deepEqual(sent, [
+		[1, 10],
+		[2, 20],
+	]);
+	write(0, 4);
+	assert.deepEqual(sent.at(-1), [3, 40]);
+	offer(50);
+	offer(60);
+	t.mock.timers.tick(51);
+	write(0, 4);
+	assert.equal(sent.length, 4);
+	offer(70);
+	assert.deepEqual(sent.at(-1), [5, 70]);
+	write(0, 3);
+	assert.equal(closed, 7);
+});
+
+test("MJPEG negotiates raw DEFLATE per stream and preserves the original JPEG bytes", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	globalThis.native = (name) => (bytes, prefix) =>
+		name === "xs_camera_same_prefix" && prefix.every((b, i) => bytes[i] === b);
+	const server = new CameraServer({ adaptiveMJPEG: true, packedMJPEG: true });
+	const options = globalThis.cameraOptions;
+	Reflect.deleteProperty(globalThis, "cameraOptions");
+	const [command, image, , , , live] = options.services.find((entry) => entry.uuid === service).characteristics;
+	options.stopAdvertising = () => {};
+	const packets = [];
+	const peer = {
+		maximumWrite: 244,
+		notify(_, value, done) {
+			packets.push(new DataView(value.buffer));
+			done(0);
+		},
+	};
+	options.onConnect(peer);
+	image.onSubscribe(peer);
+	live.onSubscribe(peer);
+	const write = (...bytes) => command.onWrite(Uint8Array.of(...bytes).buffer, peer);
+	const offer = (bytes) => {
+		packets.length = 0;
+		server.offer(Object.assign(bytes.slice().buffer, { close() {} }));
+		for (let i = 0; i < 10; i++) t.mock.timers.tick(30);
+	};
+	const frame = Uint8Array.from({ length: 2500 }, (_, i) => i % 251);
+	write(0, 2, 255);
+	offer(frame);
+	assert.equal(packets[0].getUint16(1, true), 0);
+	const prefix = frame.slice(0, 600);
+	write(0, 5);
+	frame[601]++;
+	offer(frame);
+	assert.equal(packets[0].getUint16(1, true), 65535);
+	assert.throws(() => new Receiver(1).push(packets[0]));
+	const receiver = new Receiver(1);
+	let packed;
+	for (const part of packets) packed = receiver.push(part, prefix);
+	assert.deepEqual(await unpackJPEG(packed, prefix), frame);
+	await assert.rejects(unpackJPEG(packed.slice(0, -2), prefix));
+	write(0, 4);
+	frame[599]++;
+	offer(frame);
+	assert.equal(packets[0].getUint16(1, true), 0);
+	write(0, 2, 4);
+	offer(frame);
+	offer(frame);
+	assert.equal(packets[0].getUint16(1, true), 0);
+	write(0, 3);
 });

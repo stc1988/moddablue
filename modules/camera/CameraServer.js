@@ -1,4 +1,5 @@
 import { GATTServer } from "embedded:io/bluetoothle/peripheral";
+import Deflate from "deflate";
 import {
 	cameraControls,
 	capabilities,
@@ -35,10 +36,19 @@ export default class CameraServer {
 	#intervalRequested = false;
 
 	/**
-	 * @param {{log?: (message: string) => void, deviceName?: string, frameInfo?: {imageType: "jpeg",width:number,height:number}, controls?: Record<string, {min: number, max: number}>,
+	 * @param {{adaptiveMJPEG?: boolean, packedMJPEG?: boolean, log?: (message: string) => void, deviceName?: string, frameInfo?: {imageType: "jpeg",width:number,height:number}, controls?: Record<string, {min: number, max: number}>,
 	 * readConfiguration?: () => Record<string, number>, onConfigure?: (changes: Record<string, number>) => void}} [options]
 	 */
-	constructor({ log, deviceName = "BLE Camera", frameInfo, controls = {}, readConfiguration, onConfigure } = {}) {
+	constructor({
+		adaptiveMJPEG = false,
+		packedMJPEG = false,
+		log,
+		deviceName = "BLE Camera",
+		frameInfo,
+		controls = {},
+		readConfiguration,
+		onConfigure,
+	} = {}) {
 		if (
 			typeof deviceName !== "string" ||
 			!deviceName ||
@@ -91,6 +101,9 @@ export default class CameraServer {
 											next: bytes[2],
 											credits: 2,
 											burst: 0,
+											limit: 4,
+											adaptive: adaptiveMJPEG,
+											packed: packedMJPEG,
 											frames: 0,
 											waits: 0,
 											lastGrant: Time.ticks,
@@ -98,6 +111,7 @@ export default class CameraServer {
 										owner.#advance();
 									} else if (bytes.length === 2 && owner.#stream) {
 										if (bytes[1] === 3) owner.#cancel();
+										if (bytes[1] === 5) owner.#stream.reuse = true;
 										if (bytes[1] === 4) {
 											owner.#stream.lastGrant = Time.ticks;
 											owner.#stream.credits = 2;
@@ -233,6 +247,7 @@ export default class CameraServer {
 		if (stream.pending) {
 			const bytes = stream.pending;
 			stream.pending = undefined;
+			if (stream.prepared !== undefined && Time.delta(stream.prepared) > 50) return;
 			this.#job.frame = bytes.buffer;
 			this.#send(bytes);
 		}
@@ -241,12 +256,17 @@ export default class CameraServer {
 	offer(frame, encode = undefined) {
 		const job = this.#job;
 		const stream = this.#stream;
-		if (job?.frame && stream?.credits && !stream.pending) {
+		// Only sensor JPEGs can be refreshed while waiting for the next grant.
+		const waiting = stream?.adaptive && !encode && !stream.credits;
+		const preparing = stream?.credits && !stream.pending;
+		if ((waiting || preparing) && (job.frame || job.idle || !job.id)) {
 			// Never retain a second camera buffer while the first is on the wire.
 			try {
 				const data = encode ? encode(frame) : frame;
-				if (data?.byteLength && data.byteLength <= 65535)
+				if (data?.byteLength && data.byteLength <= 65535) {
 					stream.pending = encode ? new Uint8Array(data) : new Uint8Array(data).slice();
+					stream.prepared = waiting ? Time.ticks : undefined;
+				}
 			} finally {
 				frame.close();
 			}
@@ -281,8 +301,26 @@ export default class CameraServer {
 		const job = this.#job;
 		const started = Time.ticks;
 		let offset = 0;
-		const limit = 4;
-		let burst = this.#stream?.burst ?? 0;
+		const stream = this.#stream;
+		let abbreviated = false;
+		if (stream?.packed && bytes.length > 600) {
+			if (!stream.frames) stream.prefix = bytes.slice(0, 600);
+			else if (stream.reuse && stream.prefix) {
+				const packed = packJPEG(bytes, stream.prefix);
+				if (packed) {
+					bytes = packed;
+					abbreviated = true;
+				}
+			}
+		}
+		const resetBurst = (busy) => {
+			if (!stream) return;
+			stream.limit = busy ? 4 : Math.min(stream.limit + 1, stream.adaptive ? 6 : 4);
+			stream.burst = 0;
+		};
+		// Probe sooner after a full burst, but let a congested controller drain for a full interval.
+		const pause = (busy) => (stream?.adaptive && !busy ? Math.ceil(this.#intervalMs / 2) : this.#intervalMs);
+		let burst = stream?.burst ?? 0;
 		const send = (error) => {
 			if (this.#job !== job) return;
 			if (error || offset === bytes.length) {
@@ -290,19 +328,19 @@ export default class CameraServer {
 				if (!error && this.#stream) {
 					this.#stream.frames++;
 					// Carry unused packet slots across JPEG boundaries.
-					if (burst < limit) {
+					if (burst < this.#stream.limit) {
 						this.#stream.burst = burst;
 						this.#advance();
 						return;
 					}
-					this.#stream.burst = 0;
+					resetBurst(false);
 					job.frame?.close?.();
 					job.frame = undefined;
 					job.idle = true;
 					job.resume = Timer.set(() => {
 						job.resume = undefined;
 						this.#advance();
-					}, this.#intervalMs);
+					}, pause(false));
 					return;
 				}
 				this.#cancel();
@@ -318,18 +356,25 @@ export default class CameraServer {
 			}
 			// Notify completion only means the local stack accepted the packet.
 			// Limit bursts so the controller can drain its buffers between connection events.
+			const limit = stream?.limit ?? 4;
 			const busy = job.live && burst < limit && native("xs_camera_buffers_busy").call(null);
 			if (busy && this.#stream) this.#stream.waits++;
 			if (job.live && (burst === limit || busy)) {
 				burst = 0;
+				resetBurst(busy);
 				job.resume = Timer.set(() => {
 					job.resume = undefined;
 					send();
-				}, this.#intervalMs);
+				}, pause(busy));
 				return;
 			}
 			burst++;
 			const value = packet(bytes, job.id, offset, this.#peer.maximumWrite);
+			// 0xffff cannot be a valid offset in a nonempty JPEG fragment.
+			if (abbreviated && offset === 0) {
+				value[1] = 255;
+				value[2] = 255;
+			}
 			offset += value.length - 5;
 			try {
 				this.#peer.notify(job.live ? this.#liveOutput : this.#output, value, send);
@@ -356,5 +401,25 @@ export default class CameraServer {
 		if (this.#job.resume) Timer.clear(this.#job.resume);
 		this.#job.frame?.close?.();
 		this.#job = undefined;
+	}
+}
+
+function packJPEG(bytes, prefix) {
+	if (!native("xs_camera_same_prefix").call(null, bytes, prefix)) return;
+	let encoder;
+	try {
+		encoder = new Deflate({ level: 1, windowBits: -15 });
+		encoder.push(bytes.subarray(prefix.length), true);
+		const data = encoder.result;
+		if (!data || data.length + 2 >= bytes.length) return;
+		const packed = new Uint8Array(data.length + 2);
+		packed[0] = bytes.length;
+		packed[1] = bytes.length >> 8;
+		packed.set(data, 2);
+		return packed;
+	} catch {
+		return;
+	} finally {
+		encoder?.close();
 	}
 }

@@ -1,6 +1,6 @@
 import { createControls } from "./controls.mjs";
 import { snapshot } from "./metadata.mjs";
-import { Receiver } from "./receiver.js";
+import { prefixSize, Receiver, unpackJPEG } from "./receiver.js";
 
 const service = "a21f0100-9392-4c9b-867e-c4f397854210";
 const select = (s) => document.querySelector(s);
@@ -394,16 +394,26 @@ function advancePush(session, push, frameData) {
 	id = (id % 255) + 1;
 	receiver = new Receiver(id);
 	receiver.sentAt = performance.now();
-	if (++push.count % 2 === 0) {
-		push.writing = push.writing
-			.then(() => {
-				if (stream === session && !push.stopping) return shutter.writeValueWithResponse(Uint8Array.of(0, 4));
-			})
-			.catch(() => {
-				if (stream === session && !push.stopping) void retryPush(session, "継続要求に失敗しました");
-			});
-	}
 	return queuePreview(session, push, frameData);
+}
+
+function supportsPackedJPEG() {
+	try {
+		new DecompressionStream("deflate-raw");
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function writeStreamCommand(session, push, command) {
+	push.writing = push.writing
+		.then(() => {
+			if (stream === session && !push.stopping) return shutter.writeValueWithResponse(Uint8Array.of(0, command));
+		})
+		.catch(() => {
+			if (stream === session && !push.stopping) void retryPush(session, "継続要求に失敗しました");
+		});
 }
 
 async function receive(event) {
@@ -414,7 +424,10 @@ async function receive(event) {
 	try {
 		const view = event.target.value;
 		if (view.byteLength && view.getUint8(0) !== request.id) return;
-		const bytes = request.push(view);
+		const first = request.offset === 0;
+		const bytes = request.push(view, push?.prefix);
+		// The first valid fragment proves the server spent the second credit.
+		if (push && first && ++push.count % 2 === 0 && !controls.changed()) writeStreamCommand(stream, push, 4);
 		clearTimeout(firstPacketTimer);
 		if (push) watchPush(stream);
 		else if (stream?.notify) {
@@ -427,6 +440,10 @@ async function receive(event) {
 			progress.value = request.offset / request.bytes.length;
 		}
 		if (!bytes) return;
+		if (push?.count === 1 && bytes.length > prefixSize && supportsPackedJPEG()) {
+			push.prefix = bytes.slice(0, prefixSize);
+			writeStreamCommand(stream, push, 5);
+		}
 		const frameData = { request, bytes, receivedAt: new Date(Date.now()), received: performance.now() };
 		if (push) return advancePush(stream, push, frameData);
 		return display(frameData);
@@ -443,6 +460,10 @@ async function receive(event) {
 async function display({ request, bytes, receivedAt, received }, push = undefined) {
 	let url;
 	try {
+		if (request.packed) {
+			bytes = await unpackJPEG(bytes, push.prefix);
+			if (stream?.push !== push || push.stopping) return;
+		}
 		url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
 		const preview = new Image();
 		preview.src = url;

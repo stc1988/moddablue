@@ -13,8 +13,8 @@ function encode(frame) {
 }
 let skip = 0;
 const camera = new Camera({
-	width: 320,
-	height: 240,
+	width: config.fastPreview ? 160 : 320,
+	height: config.fastPreview ? 120 : 240,
 	imageType: software ? Bitmap.RGB565BE : "jpeg",
 	format: "buffer/disposable",
 	onReadable() {
@@ -28,34 +28,28 @@ const camera = new Camera({
 		server.offer(frame, software ? encode : undefined);
 	},
 });
-// Intersect sensor-specific ranges with controls detected by the driver.
-const ranges = software
-	? {
-			contrast: { min: -2, max: 2 },
-			saturation: { min: -2, max: 2 },
-			sharpness: { min: -2, max: 2 },
-			whiteBalance: { min: 0, max: 4 },
-		}
-	: {
-			brightness: { min: -3, max: 3 },
-			contrast: { min: -3, max: 3 },
-			saturation: { min: -4, max: 4 },
-			sharpness: { min: -3, max: 3 },
-			denoise: { min: 0, max: 8 },
-			whiteBalance: { min: 0, max: 4 },
-		};
 if (camera.imageType !== (software ? Bitmap.RGB565BE : "jpeg")) throw new Error("Unexpected camera format");
-const initial = camera.configuration;
 const controls = {};
-for (const [name, range] of Object.entries(ranges)) {
-	if (name in initial) controls[name] = range;
+for (const name of Object.keys(camera.configuration)) {
+	controls[name] = { min: 0, max: 100 };
 }
 log(`${camera.identification.model} JPEG ${camera.width}x${camera.height} controls=${Object.keys(controls).join(",")}`);
 const server = new CameraServer({
+	packedMJPEG: config.packedMJPEG === true,
+	adaptiveMJPEG: config.adaptiveMJPEG === "true",
 	log,
 	frameInfo: { imageType: "jpeg", width: camera.width, height: camera.height },
 	controls,
-	readConfiguration: () => ({ ...camera.configuration }),
+	readConfiguration() {
+		// The SDK returns fractional percentages, while BLE carries integer values.
+		const values = camera.configuration;
+		const result = {};
+		for (const name of Object.keys(controls)) {
+			const value = values[name];
+			if (Number.isFinite(value) && value >= 0 && value <= 100) result[name] = Math.round(value);
+		}
+		return result;
+	},
 	onConfigure(changes) {
 		camera.configure(changes);
 		log(`configured ${JSON.stringify(changes)}`);

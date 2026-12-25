@@ -103,24 +103,51 @@ Unsubscribe, disconnect, transmission error, invalid frame length (outside 1–6
 ### Continuous JPEG (MJPEG over BLE)
 
 Keep both subscriptions active. These encrypted Shutter writes use the existing Live Image
-packet layout, without HTTP multipart headers. Each frame is an independent JPEG.
+packet layout, without HTTP multipart headers. By default each frame is an independent JPEG.
 
-| Bytes             | Effect                                                                                                                     |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `[0, 2, firstID]` | Replace the active request, starting at ID 1–255 with permission to send two frames. IDs increment and wrap from 255 to 1. |
-| `[0, 4]`          | After every two complete frames, grant two more frames. Unused credits are capped at two.                                  |
-| `[0, 3]`          | Stop continuous mode and discard any prepared frame.                                                                       |
+| Bytes             | Effect                                                                                                                      |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `[0, 2, firstID]` | Replace the active request, starting at ID 1–255 with permission to send two frames. IDs increment and wrap from 255 to 1.  |
+| `[0, 4]`          | Grant two frames, capping unused credits at two. The viewer grants on the first valid fragment of each pair’s second frame. |
+| `[0, 5]`          | Allow packed frames for this stream after caching the first JPEG prefix. Does not grant credit.                             |
+| `[0, 3]`          | Stop continuous mode and discard any prepared frame.                                                                        |
 
 A frame consumes one credit when scheduled. The server can prepare one more JPEG during
-transmission if credit remains. It releases the extra camera buffer immediately.
-Continuous mode limits each burst to four packets across frame boundaries. A partial burst can continue with the next
-JPEG, while a full burst always incurs one connection interval of pacing. Each scheduled frame and each wait for credit
+transmission or a pacing delay if credit remains. It releases the extra camera buffer immediately.
+In adaptive MJPEG mode, even without unused credit, the server keeps a copy of the latest
+valid sensor JPEG and replaces it on each new valid offer. When scheduled, a copy made
+without credit more than 50 ms earlier is discarded and the server waits for a new frame.
+The server never sends without credit or runs a software encoder speculatively without credit.
+Continuous mode defaults to four packets per burst across frame boundaries.
+The experimental constructor option `adaptiveMJPEG: true` (default false) starts each stream at four,
+increases the limit by one after each full burst up to six, and resets it to four whenever
+the mbuf check blocks a packet. Individual requests are unaffected. A partial burst can continue with the next
+JPEG. After a full burst the default delay is one connection interval. Adaptive mode waits
+half the interval rounded up to whole milliseconds (8 ms at 15 ms). A failed mbuf check
+still incurs a full interval in either mode. Each scheduled frame and each wait for credit
 has a five-second deadline. Subscription loss, a replacement capture, a metadata request,
 a send error or disconnect also cancels the stream. Stop before writing settings and
 restart with a fresh ID. Ignore late packets after stopping. The viewer retries
 MJPEG with a fresh ID after three seconds without matching data, a reassembly error,
 a credit write failure or three consecutive decode errors. A displayed frame resets the retry
 count. After two unsuccessful retries the viewer stops and keeps MJPEG selected.
+
+### Optional lossless transport for MJPEG
+
+The experimental constructor option `packedMJPEG: true` (default false) enables the following extension.
+The first frame is a full JPEG. If longer than 600 bytes, its first 600 bytes are cached for this stream only.
+After receiving the first frame, a capable viewer writes `[0, 5]`. Without both opt-ins the server continues
+sending ordinary JPEGs. Older servers ignore this command. Neither the reference bytes nor the opt-in
+survive a restart, including one caused by a configuration change.
+
+For a matching 600-byte prefix, the server may send the original JPEG length (uint16 little-endian)
+followed by the remaining bytes compressed with raw DEFLATE (no zlib wrapper). Only the first fragment
+uses offset `0xffff`, which cannot occur in an ordinary nonempty fragment. The total length and all
+subsequent offsets refer to the packed bytes including the two length bytes. Reassemble from zero,
+inflate the suffix, prepend the cached prefix and verify the original length before decoding or saving.
+Reject a marker without a cached prefix, a repeated marker, or output beyond the declared length.
+A prefix mismatch, unavailable compression, or no size reduction falls back to a full JPEG at offset
+zero without replacing the reference. Individual requests and metadata remain unchanged.
 
 ### Cached service compatibility
 
