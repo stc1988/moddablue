@@ -689,5 +689,64 @@ test("MJPEG negotiates raw DEFLATE per stream and preserves the original JPEG by
 	offer(frame);
 	offer(frame);
 	assert.equal(packets[0].getUint16(1, true), 0);
+	// Both original credits are exhausted. Repeating 06 must not grant another pair.
+	globalThis.native = (name) => () => {
+		if (name === "xs_camera_buffers_busy") return false;
+		assert.equal(name, "xs_camera_pack_scan");
+		return new ArrayBuffer(6);
+	};
+	write(0, 6);
+	write(0, 6);
+	for (let i = 0; i < 2; i++) {
+		offer(frame);
+		assert.equal(packets[0].getUint16(1, true), 0xfffe);
+	}
+	offer(frame);
+	assert.equal(packets.length, 0);
 	write(0, 3);
+});
+
+test("adaptive MJPEG counts idle time between partial bursts and releases packed frames early", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 100 });
+	globalThis.native = (name) => () => name === "xs_camera_same_prefix";
+	const server = new CameraServer({ adaptiveMJPEG: true, packedMJPEG: true });
+	const options = globalThis.cameraOptions;
+	Reflect.deleteProperty(globalThis, "cameraOptions");
+	const [command, image, , , , live] = options.services.find((entry) => entry.uuid === service).characteristics;
+	options.stopAdvertising = () => {};
+	const sent = [];
+	let closed = 0;
+	let finish;
+	const peer = {
+		maximumWrite: 244,
+		notify(_, value, done) {
+			sent.push(value[0]);
+			if (value[1] === 255 && value[2] === 255) finish = done;
+			else done(0);
+		},
+	};
+	options.onConnect(peer);
+	image.onSubscribe(peer);
+	live.onSubscribe(peer);
+	const write = (...bytes) => command.onWrite(Uint8Array.of(...bytes).buffer, peer);
+	const offer = () =>
+		server.offer(
+			Object.assign(new ArrayBuffer(700), {
+				close() {
+					closed++;
+				},
+			}),
+		);
+	write(0, 2, 1);
+	offer();
+	t.mock.timers.tick(15);
+	offer();
+	assert.deepEqual(sent, [1, 1, 1, 2, 2, 2]);
+	write(0, 5);
+	write(0, 4);
+	offer();
+	assert.equal(closed, 3);
+	finish(0);
+	write(0, 3);
+	assert.equal(closed, 3);
 });

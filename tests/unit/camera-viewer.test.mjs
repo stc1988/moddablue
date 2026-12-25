@@ -19,10 +19,14 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	let receive;
 	let cached = false;
 	let stops = 0;
+	const subscriptions = [];
 	const data = {
-		async startNotifications() {},
+		async startNotifications() {
+			subscriptions.push("start");
+		},
 		async stopNotifications() {
 			stops++;
+			subscriptions.push("stop");
 		},
 		addEventListener(_, handler) {
 			receive = handler;
@@ -253,7 +257,9 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 			[configuration]: config,
 		})[uuid];
 	current = [1, 1, 1, 2, 0, 3, 0];
+	subscriptions.length = 0;
 	await ui["#connect"].onclick();
+	assert.deepEqual(subscriptions, ["start", "stop", "start", "start", "stop", "start"]);
 	live.onclick();
 	await deliver(7, 0);
 	await deliver(7, 15);
@@ -344,9 +350,11 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	await slow;
 	assert.equal(ui["#frame-id"].textContent, String(next + 2));
 	assert.match(ui.p.textContent, /欠落 1/);
+	subscriptions.length = 0;
 	t.mock.timers.tick(3000);
 	await new Promise((resolve) => setImmediate(resolve));
 	assert.equal(ui["#mode"].value, "mjpeg");
+	assert.deepEqual(subscriptions, ["stop", "start", "stop", "start"]);
 	assert.equal(fast.at(-1)[1], 2);
 	const retry = fast.at(-1)[2];
 	await deliver(retry, 0);

@@ -107,15 +107,29 @@ export default class CameraServer {
 											frames: 0,
 											waits: 0,
 											lastGrant: Time.ticks,
+											sample: Time.ticks,
+											creditMs: 0,
+											packMs: 0,
+											wire: 0,
+											jpeg: 0,
+											txMs: 0,
+											pauses: 0,
+											packets: 0,
+											offers: 0,
+											busy: 0,
 										};
 										owner.#advance();
 									} else if (bytes.length === 2 && owner.#stream) {
 										if (bytes[1] === 3) owner.#cancel();
 										if (bytes[1] === 5) owner.#stream.reuse = true;
-										if (bytes[1] === 4) {
+										if (bytes[1] === 4 || (bytes[1] === 6 && owner.#stream.packed && !owner.#stream.extended)) {
+											if (bytes[1] === 6) owner.#stream.extended = true;
 											owner.#stream.lastGrant = Time.ticks;
-											owner.#stream.credits = 2;
-											if (!owner.#job.id) owner.#advance();
+											owner.#stream.credits = Math.min(owner.#stream.credits + 2, owner.#stream.extended ? 4 : 2);
+											if (!owner.#job.id) {
+												owner.#stream.creditMs += Time.delta(owner.#job.started);
+												owner.#advance();
+											}
 										}
 									}
 									return;
@@ -256,6 +270,7 @@ export default class CameraServer {
 	offer(frame, encode = undefined) {
 		const job = this.#job;
 		const stream = this.#stream;
+		if (stream) stream.offers++;
 		// Only sensor JPEGs can be refreshed while waiting for the next grant.
 		const waiting = stream?.adaptive && !encode && !stream.credits;
 		const preparing = stream?.credits && !stream.pending;
@@ -302,34 +317,70 @@ export default class CameraServer {
 		const started = Time.ticks;
 		let offset = 0;
 		const stream = this.#stream;
-		let abbreviated = false;
+
+		if (stream) stream.jpeg += bytes.length;
+		let marker = 0;
 		if (stream?.packed && bytes.length > 600) {
-			if (!stream.frames) stream.prefix = bytes.slice(0, 600);
-			else if (stream.reuse && stream.prefix) {
-				const packed = packJPEG(bytes, stream.prefix);
+			if (!stream.frames) stream.prefix = bytes.slice(0, 623);
+			else if (stream.prefix && (stream.reuse || stream.extended)) {
+				const scan = stream.extended && native("xs_camera_pack_scan").call(null, bytes, stream.prefix);
+				const packed = scan ? new Uint8Array(scan) : stream.reuse && packJPEG(bytes, stream.prefix.subarray(0, 600));
 				if (packed) {
+					// The packed buffer owns every byte still needed by the sender.
+					job.frame?.close?.();
+					job.frame = packed.buffer;
 					bytes = packed;
-					abbreviated = true;
+					marker = scan ? 254 : 255;
 				}
 			}
+		}
+		const packedAt = Time.ticks;
+		if (stream) {
+			stream.wire += bytes.length;
+			stream.packMs += Time.delta(started, packedAt);
 		}
 		const resetBurst = (busy) => {
 			if (!stream) return;
 			stream.limit = busy ? 4 : Math.min(stream.limit + 1, stream.adaptive ? 6 : 4);
 			stream.burst = 0;
 		};
-		// Probe sooner after a full burst, but let a congested controller drain for a full interval.
-		const pause = (busy) => (stream?.adaptive && !busy ? Math.ceil(this.#intervalMs / 2) : this.#intervalMs);
+		// Extended adaptive streams recheck mbuf availability after a quarter interval.
+		const pause = (busy) =>
+			stream?.adaptive && stream.extended
+				? Math.ceil(this.#intervalMs / 4)
+				: stream?.adaptive && !busy
+					? Math.ceil(this.#intervalMs / 2)
+					: this.#intervalMs;
 		let burst = stream?.burst ?? 0;
+		// Capture, compression or credit waits may already have drained a partial burst.
+		if (burst && stream.adaptive && Time.delta(stream.lastPacket) >= pause(false)) burst = 0;
 		const send = (error) => {
 			if (this.#job !== job) return;
 			if (error || offset === bytes.length) {
 				const end = Time.ticks;
 				if (!error && this.#stream) {
-					this.#stream.frames++;
+					stream.frames++;
+					stream.txMs += Time.delta(packedAt, end);
+					if (stream.frames % 150 === 0) {
+						this.#log?.(
+							`sample n=${stream.frames} id=${job.id} ms=${Time.delta(stream.sample, end)} offers=${stream.offers} credit=${stream.creditMs} pack=${stream.packMs} tx=${stream.txMs} pauses=${stream.pauses} busy=${stream.busy} jpeg=${stream.jpeg} wire=${stream.wire} packets=${stream.packets} mtuPayload=${this.#peer.maximumWrite}`,
+						);
+						stream.sample = end;
+						stream.creditMs =
+							stream.packMs =
+							stream.txMs =
+							stream.pauses =
+							stream.busy =
+							stream.jpeg =
+							stream.wire =
+							stream.packets =
+							stream.offers =
+								0;
+					}
 					// Carry unused packet slots across JPEG boundaries.
 					if (burst < this.#stream.limit) {
 						this.#stream.burst = burst;
+						if (stream.adaptive) stream.lastPacket = end;
 						this.#advance();
 						return;
 					}
@@ -358,9 +409,13 @@ export default class CameraServer {
 			// Limit bursts so the controller can drain its buffers between connection events.
 			const limit = stream?.limit ?? 4;
 			const busy = job.live && burst < limit && native("xs_camera_buffers_busy").call(null);
-			if (busy && this.#stream) this.#stream.waits++;
+			if (busy && stream) {
+				stream.waits++;
+				stream.busy++;
+			}
 			if (job.live && (burst === limit || busy)) {
 				burst = 0;
+				if (stream) stream.pauses++;
 				resetBurst(busy);
 				job.resume = Timer.set(() => {
 					job.resume = undefined;
@@ -369,10 +424,11 @@ export default class CameraServer {
 				return;
 			}
 			burst++;
+			if (stream) stream.packets++;
 			const value = packet(bytes, job.id, offset, this.#peer.maximumWrite);
-			// 0xffff cannot be a valid offset in a nonempty JPEG fragment.
-			if (abbreviated && offset === 0) {
-				value[1] = 255;
+			// Reserved first-fragment markers. Subsequent offsets refer to the packed bytes.
+			if (marker && offset === 0) {
+				value[1] = marker;
 				value[2] = 255;
 			}
 			offset += value.length - 5;

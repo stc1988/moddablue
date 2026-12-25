@@ -126,3 +126,29 @@ void xs_camera_same_prefix(xsMachine *the)
 	xsmcGetBufferReadable(xsArg(1), &prefix, &n);
 	xsmcSetBoolean(xsResult, n < length && !memcmp(bytes, prefix, n));
 }
+
+#include "scan.h"
+#include <stdlib.h>
+
+void xs_camera_pack_scan(xsMachine *the)
+{
+	uint8_t *bytes, *prefix;
+	xsUnsignedValue length, n;
+	xsmcGetBufferReadable(xsArg(0), (void **)&bytes, &length);
+	xsmcGetBufferReadable(xsArg(1), (void **)&prefix, &n);
+	if (n != SCAN_START || length <= n || length > 65535 || memcmp(bytes, prefix, n))
+		return;
+	ScanModel *model = malloc(sizeof(ScanModel) + length);
+	if (!model) return;
+	uint8_t *out = (uint8_t *)(model + 1);
+	size_t used = pack_scan(model, bytes, length, out);
+	xsTry {
+		if (used && used < length)
+			xsmcSetArrayBuffer(xsResult, out, used);
+	}
+	xsCatch {
+		free(model);
+		xsThrow(xsException);
+	}
+	free(model);
+}

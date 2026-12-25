@@ -1,6 +1,7 @@
 import { createControls } from "./controls.mjs";
 import { snapshot } from "./metadata.mjs";
 import { prefixSize, Receiver, unpackJPEG } from "./receiver.js";
+import { scanStart, unpackScan } from "./scan.mjs";
 
 const service = "a21f0100-9392-4c9b-867e-c4f397854210";
 const select = (s) => document.querySelector(s);
@@ -44,9 +45,15 @@ function sizePreview(width, height) {
 	frame.style.aspectRatio = `${width} / ${height}`;
 }
 
-async function resubscribe(data) {
-	await data.stopNotifications();
+// A bonded host can report a cached subscription before the peripheral sees it.
+async function subscribe(data, active) {
 	await data.startNotifications();
+	if (active()) await resubscribe(data, active);
+}
+
+async function resubscribe(data, active = () => true) {
+	await data.stopNotifications();
+	if (active()) await data.startNotifications();
 }
 
 function finish(message) {
@@ -76,6 +83,7 @@ function disconnect(event) {
 	liveOutput?.removeEventListener("characteristicvaluechanged", receive);
 	liveOutput = undefined;
 	liveMode.textContent = "—";
+	select("#sample").textContent = "";
 	output?.removeEventListener("characteristicvaluechanged", receive);
 	device?.removeEventListener("gattserverdisconnected", disconnect);
 	device?.gatt.disconnect();
@@ -133,7 +141,7 @@ connect.onclick = async () => {
 		const data = await camera.getCharacteristic(service.replace("0100", "0102"));
 		if (!active()) return;
 		stage("画像通知の購読");
-		await data.startNotifications();
+		await subscribe(data, active);
 		if (!active()) return;
 		stage("画質項目の探索");
 		const reported = await controls.load(
@@ -183,7 +191,7 @@ connect.onclick = async () => {
 			if (!channel) throw new DOMException("Live Image", "NotFoundError");
 			if (active()) {
 				stage("ライブ通知の購読");
-				await channel.startNotifications();
+				await subscribe(channel, active);
 				if (!active()) return;
 				liveOutput = channel;
 				liveOutput.addEventListener("characteristicvaluechanged", receive);
@@ -314,6 +322,7 @@ function watchPush(session) {
 	clearTimeout(timer);
 	timer = setTimeout(() => {
 		session.dropped++;
+		session.refreshSubscriptions = true;
 		void retryPush(session, "3秒間データを受信できませんでした");
 	}, 3000);
 }
@@ -326,21 +335,42 @@ function retryPush(session, reason) {
 }
 
 function startPush(session) {
+	select("#sample").textContent = "";
 	shoot.disabled = true;
 	status.textContent = session.retries
 		? `MJPEG 配信を再試行しています（${session.retries}/2）…`
 		: "MJPEG 配信を開始しています…";
 	liveMode.textContent = "MJPEG · Notify";
-	const push = { count: 0, writing: Promise.resolve(), ready: false };
+	const push = {
+		unpackMs: 0,
+		decodeMs: 0,
+		shown: 0,
+		grantMs: 0,
+		grants: 0,
+		sampleNumber: 0,
+		count: 0,
+		writing: Promise.resolve(),
+		ready: false,
+	};
 	session.push = push;
 	push.writing = push.writing
 		.then(async () => {
+			const active = () => stream === session && session.push === push && !push.stopping;
+			if (!active()) return;
+			if (session.refreshSubscriptions) {
+				session.refreshSubscriptions = false;
+				await resubscribe(output, () => stream === session);
+				if (!active()) return;
+				await resubscribe(liveOutput, () => stream === session);
+				if (!active()) return;
+			}
 			await controls.apply();
-			if (stream !== session || session.push !== push || push.stopping) return;
+			if (!active()) return;
 			id = (id % 255) + 1;
 			receiver = new Receiver(id);
 			receiver.sentAt = performance.now();
 			push.ready = true;
+			push.sample = push.displayStart = performance.now();
 			await shutter.writeValueWithResponse(Uint8Array.of(0, 2, id));
 			if (session.push === push && stream === session && !push.stopping) watchPush(session);
 		})
@@ -365,7 +395,7 @@ async function endPush(session, action = "stop", message = "ライブ停止 · �
 		session.push = undefined;
 		live.disabled = false;
 		// Skip IDs that may already be queued by the peripheral.
-		id = ((id + 2) % 255) + 1;
+		id = ((id + (push.scanPrefix ? 4 : 2)) % 255) + 1;
 		if (action === "restart") return startPush(session);
 		progress.value = 0;
 		finish(message);
@@ -408,8 +438,14 @@ function supportsPackedJPEG() {
 
 function writeStreamCommand(session, push, command) {
 	push.writing = push.writing
-		.then(() => {
-			if (stream === session && !push.stopping) return shutter.writeValueWithResponse(Uint8Array.of(0, command));
+		.then(async () => {
+			if (stream !== session || push.stopping) return;
+			const started = performance.now();
+			await shutter.writeValueWithResponse(Uint8Array.of(0, command));
+			if (command === 4) {
+				push.grantMs += performance.now() - started;
+				push.grants++;
+			}
 		})
 		.catch(() => {
 			if (stream === session && !push.stopping) void retryPush(session, "継続要求に失敗しました");
@@ -425,7 +461,7 @@ async function receive(event) {
 		const view = event.target.value;
 		if (view.byteLength && view.getUint8(0) !== request.id) return;
 		const first = request.offset === 0;
-		const bytes = request.push(view, push?.prefix);
+		const bytes = request.push(view, push?.prefix, push?.scanPrefix);
 		// The first valid fragment proves the server spent the second credit.
 		if (push && first && ++push.count % 2 === 0 && !controls.changed()) writeStreamCommand(stream, push, 4);
 		clearTimeout(firstPacketTimer);
@@ -444,8 +480,15 @@ async function receive(event) {
 			push.prefix = bytes.slice(0, prefixSize);
 			writeStreamCommand(stream, push, 5);
 		}
+		if (push?.count === 1 && bytes.length > scanStart && bytes[609] === 255 && bytes[610] === 218) {
+			push.scanPrefix = bytes.slice(0, scanStart);
+			writeStreamCommand(stream, push, 6);
+		}
 		const frameData = { request, bytes, receivedAt: new Date(Date.now()), received: performance.now() };
-		if (push) return advancePush(stream, push, frameData);
+		if (push) {
+			request.number = push.count;
+			return advancePush(stream, push, frameData);
+		}
 		return display(frameData);
 	} catch (error) {
 		if (push) {
@@ -460,10 +503,12 @@ async function receive(event) {
 async function display({ request, bytes, receivedAt, received }, push = undefined) {
 	let url;
 	try {
-		if (request.packed) {
+		if (request.scan) bytes = unpackScan(bytes, push.scanPrefix);
+		else if (request.packed) {
 			bytes = await unpackJPEG(bytes, push.prefix);
 			if (stream?.push !== push || push.stopping) return;
 		}
+		const unpacked = performance.now();
 		url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
 		const preview = new Image();
 		preview.src = url;
@@ -485,6 +530,25 @@ async function display({ request, bytes, receivedAt, received }, push = undefine
 		if (stream) {
 			if (!push) clearTimeout(timer);
 			stream.frames++;
+			if (push) {
+				push.shown++;
+				push.unpackMs += unpacked - received;
+				push.decodeMs += performance.now() - unpacked;
+				if (request.number % 150 === 0) {
+					const now = performance.now();
+					const count = request.number - push.sampleNumber;
+					push.sampleNumber = request.number;
+					const rx = ((count * 1000) / (received - push.sample)).toFixed(2);
+					const grant = push.grants ? (push.grantMs / push.grants).toFixed(2) : "—";
+					const info = `n=${request.number} id=${request.id} rx=${rx} fps shown=${push.shown} fps=${((push.shown * 1000) / (now - push.displayStart)).toFixed(2)} unpack=${(push.unpackMs / push.shown).toFixed(2)} decode=${(push.decodeMs / push.shown).toFixed(2)} grant=${grant}`;
+					console.info(`MJPEG ${info}`);
+					select("#sample").textContent =
+						`直近${count}枚 · 受信 ${rx} fps · 表示 ${((push.shown * 1000) / (now - push.displayStart)).toFixed(2)} fps`;
+					push.sample = received;
+					push.displayStart = now;
+					push.shown = push.unpackMs = push.decodeMs = push.grantMs = push.grants = 0;
+				}
+			}
 			stream.retries = 0;
 			stream.failures = 0;
 			const fps = (1000 * stream.frames) / (performance.now() - stream.start);

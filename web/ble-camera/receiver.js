@@ -1,19 +1,25 @@
+import { scanStart } from "./scan.mjs";
 export const prefixSize = 600;
 
 export class Receiver {
 	bytes;
 	sentAt = 0;
 	packed = false;
+	scan = false;
 	constructor(id) {
 		this.id = id;
 		this.offset = 0;
 	}
-	push(view, prefix = undefined) {
+	push(view, prefix = undefined, scanPrefix = undefined) {
 		if (view.byteLength < 6) throw new Error("データが短すぎます");
 		if (view.getUint8(0) !== this.id) return;
 		let offset = view.getUint16(1, true);
 		const size = view.getUint16(3, true);
 		const data = new Uint8Array(view.buffer, view.byteOffset + 5, view.byteLength - 5);
+		if (offset === 0xfffe && !this.bytes && scanPrefix?.length === scanStart && size >= 6) {
+			this.scan = true;
+			offset = 0;
+		}
 		if (offset === 0xffff && !this.bytes && prefix?.length === prefixSize && size > 2) {
 			this.packed = true;
 			offset = 0;
