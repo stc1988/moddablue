@@ -750,3 +750,78 @@ test("adaptive MJPEG counts idle time between partial bursts and releases packed
 	write(0, 3);
 	assert.equal(closed, 3);
 });
+
+test("async encoder releases frames exactly once and rejects late results across streams", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const server = new CameraServer();
+	const options = globalThis.cameraOptions;
+	Reflect.deleteProperty(globalThis, "cameraOptions");
+	const [command, image, , , , live] = options.services.find((entry) => entry.uuid === service).characteristics;
+	options.stopAdvertising = () => {};
+	const sent = [];
+	const peer = {
+		maximumWrite: 244,
+		notify(channel, value, done) {
+			assert.equal(channel, value[0] === 42 ? image : live);
+			sent.push([value[0], value[5]]);
+			done(0);
+		},
+	};
+	options.onConnect(peer);
+	image.onSubscribe(peer);
+	live.onSubscribe(peer);
+	const write = (...bytes) => command.onWrite(Uint8Array.of(...bytes).buffer, peer);
+	let closed = 0;
+	const frame = () => ({ close: () => closed++ });
+	let finish;
+	const encode = (_, done, continuous) => {
+		assert.equal(continuous, true);
+		finish = done;
+	};
+	server.offerAsync(frame(), assert.fail);
+	write(0, 2, 1);
+	server.offerAsync(frame(), encode);
+	server.offerAsync(frame(), assert.fail);
+	assert.equal(closed, 1);
+	write(0, 3);
+	write(0, 2, 9);
+	finish(Uint8Array.of(42).buffer);
+	finish(Uint8Array.of(43).buffer);
+	assert.equal(closed, 3);
+	assert.deepEqual(sent, []);
+	server.offerAsync(frame(), encode);
+	finish(undefined);
+	assert.throws(
+		() =>
+			server.offerAsync(frame(), () => {
+				throw Error("busy");
+			}),
+		/busy/,
+	);
+	server.offerAsync(frame(), encode);
+	finish(Uint8Array.of(7).buffer);
+	assert.deepEqual(sent, [[9, 7]]);
+	assert.equal(closed, 6);
+	write(0, 4);
+	server.offerAsync(frame(), encode);
+	const first = finish;
+	server.offerAsync(frame(), assert.fail);
+	server.offerAsync(frame(), encode);
+	assert.equal(closed, 7);
+	first(Uint8Array.of(8).buffer);
+	assert.notEqual(first, finish);
+	finish(Uint8Array.of(9).buffer);
+	assert.equal(closed, 9);
+	assert.deepEqual(sent.slice(1), [
+		[10, 8],
+		[11, 9],
+	]);
+	write(0, 3);
+	write(42);
+	server.offerAsync(frame(), (_, done, continuous) => {
+		assert.equal(continuous, false);
+		done(Uint8Array.of(50).buffer);
+	});
+	assert.deepEqual(sent.at(-1), [42, 50]);
+	assert.equal(closed, 10);
+});

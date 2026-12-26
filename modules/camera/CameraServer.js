@@ -267,6 +267,52 @@ export default class CameraServer {
 		}
 	}
 
+	#encoding = false;
+	offerAsync(frame, encode) {
+		const job = this.#job;
+		const stream = this.#stream;
+		const needed = job?.id && !job.frame && !job.idle;
+		if (this.#encoding === stream && stream?.credits && !stream.pending) {
+			stream.queued?.frame.close();
+			stream.queued = { frame, encode };
+			return;
+		}
+		if (this.#encoding || !(needed || (stream?.credits && !stream.pending))) {
+			frame.close();
+			return;
+		}
+		this.#encoding = stream ?? job;
+		const started = Time.ticks;
+		let finished = false;
+		const done = (jpeg) => {
+			if (finished) return;
+			finished = true;
+			this.#encoding = false;
+			// A replacement request must never receive the previous exposure.
+			if (stream ? stream !== this.#stream : job !== this.#job) {
+				frame.close();
+				return;
+			}
+			if (!stream) job.encodeMs = (job.encodeMs ?? 0) + Time.delta(started);
+			try {
+				// Recheck credit and reuse the normal JPEG validation and release path.
+				this.offer(frame, () => jpeg);
+			} finally {
+				if (stream?.queued) {
+					const next = stream.queued;
+					stream.queued = undefined;
+					this.offerAsync(next.frame, next.encode);
+				}
+			}
+		};
+		try {
+			encode(frame, done, !!stream);
+		} catch (error) {
+			done(undefined);
+			throw error;
+		}
+	}
+
 	offer(frame, encode = undefined) {
 		const job = this.#job;
 		const stream = this.#stream;
@@ -448,6 +494,10 @@ export default class CameraServer {
 			this.#log?.(
 				`MJPEG end frames=${stream.frames} waits=${stream.waits} grant_age_ms=${Time.delta(stream.lastGrant)} id=${this.#job?.id ?? 0}`,
 			);
+		if (stream?.queued) {
+			stream.queued.frame.close();
+			stream.queued = undefined;
+		}
 		this.#stream = undefined;
 		this.#release();
 	}

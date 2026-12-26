@@ -10,6 +10,16 @@ For raw sensors, call `server.offer(frame, encode)`. The synchronous encoder run
 a photo is pending or continuous mode has room for one prepared JPEG. It returns a JPEG ArrayBuffer of 1–65535 bytes. An empty, missing or oversized
 result leaves the request pending for the next frame until timeout. The server closes the raw
 frame immediately after encoding, including when the encoder throws.
+
+For an asynchronous raw encoder, use `server.offerAsync(frame, encode)`. The server owns the
+disposable frame. It calls `encode(frame, done, continuous)` on demand. The third argument is true only for MJPEG. Call `done(jpegArrayBuffer)` once on the
+XS thread when the encoder has stopped reading the frame, or `done(undefined)` on failure. The
+same size limits apply. The server closes the frame after completion, even when the request was
+cancelled or replaced. A synchronous exception also releases the frame and propagates to the caller.
+Only one conversion can be active. During MJPEG, the latest waiting raw frame can replace an
+older one while another credit is available. The server drops stale results across stream restarts.
+Use the same offer method throughout a session.
+
 See the [BLE Camera application guide and sequence diagrams](../../examples/ble-camera/README.md) and [firmware example](../../examples/ble-camera/main.js).
 
 ## Camera adapter
@@ -114,7 +124,7 @@ packet layout, without HTTP multipart headers. By default each frame is an indep
 | `[0, 3]`          | Stop continuous mode and discard any prepared frame.                                                                                                  |
 
 A frame consumes one credit when scheduled. The server can prepare one more JPEG during
-transmission or a pacing delay if credit remains. It releases the extra camera buffer immediately.
+transmission or a pacing delay if credit remains. It releases the camera buffer once the JPEG is copied or encoding completes.
 In adaptive MJPEG mode, even without unused credit, the server keeps a copy of the latest
 valid sensor JPEG and replaces it on each new valid offer. When scheduled, a copy made
 without credit more than 50 ms earlier is discarded and the server waits for a new frame.
@@ -148,7 +158,7 @@ inflate the suffix, prepend the cached prefix and verify the original length bef
 Reject a marker without a cached prefix, a repeated marker, or output beyond the declared length.
 
 The viewer requests scan coding if the first JPEG exceeds 623 bytes and has FF DA at bytes 609–610 (zero based).
-With a matching 623-byte prefix, the server tries scan coding first. The first fragment uses offset
+With a matching 623-byte prefix and the first Huffman marker FF C4 at offset 158, the server tries scan coding first. Other layouts, such as the CAM encoder’s FF C0 at 158, can still use the extended credits and negotiated DEFLATE. The first scan-coded fragment uses offset
 `0xfffe` and the same length framing as above. Interpret this marker only at the start of a frame.
 The [encoder](scan.h) and [decoder](../../web/ble-camera/scan.mjs) define the bit format.
 A fresh binary range model per frame tracks OV3660 Huffman symbols to predict scan bits.

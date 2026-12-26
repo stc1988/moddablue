@@ -138,6 +138,8 @@ void xs_camera_pack_scan(xsMachine *the)
 	xsmcGetBufferReadable(xsArg(1), (void **)&prefix, &n);
 	if (n != SCAN_START || length <= n || length > 65535 || memcmp(bytes, prefix, n))
 		return;
+	// Only use the OV3660 predictor when the first Huffman table starts at byte 158.
+	if (bytes[158] != 0xff || bytes[159] != 0xc4) return;
 	ScanModel *model = malloc(sizeof(ScanModel) + length);
 	if (!model) return;
 	uint8_t *out = (uint8_t *)(model + 1);

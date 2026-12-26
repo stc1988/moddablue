@@ -1,4 +1,5 @@
 import { createControls } from "./controls.mjs";
+import { deblock } from "./deblock.mjs";
 import { snapshot } from "./metadata.mjs";
 import { prefixSize, Receiver, unpackJPEG } from "./receiver.js";
 import { scanStart, unpackScan } from "./scan.mjs";
@@ -25,6 +26,20 @@ let device,
 	timer,
 	stream,
 	id = 0;
+
+const canvas = select("canvas");
+const smooth = select("#smooth");
+let context;
+function smoothPreview(image) {
+	if (!smooth.checked || image.naturalWidth !== 320 || image.naturalHeight !== 240) return false;
+	context ??= canvas.getContext("2d", { willReadFrequently: true });
+	if (!context) return false;
+	context.drawImage(image, 0, 0);
+	const frame = context.getImageData(0, 0, 320, 240);
+	deblock(frame.data, 320, 240);
+	context.putImageData(frame, 0, 0);
+	return true;
+}
 
 const zoom = select("#zoom");
 const frame = select("figure");
@@ -519,11 +534,15 @@ async function display({ request, bytes, receivedAt, received }, push = undefine
 		select("#decode-time").textContent = `${(performance.now() - received).toFixed(1)} ms`;
 		if (!save.hidden) URL.revokeObjectURL(save.href);
 		sizePreview(preview.naturalWidth, preview.naturalHeight);
-		photo.src = save.href = url;
+		const filtered = !!push && smoothPreview(preview);
+		canvas.hidden = !filtered;
+		if (!filtered) photo.src = url;
+		save.href = url;
 		save.download = filename(receivedAt);
 		url = undefined;
 		select("#empty").hidden = true;
-		photo.hidden = save.hidden = false;
+		photo.hidden = filtered;
+		save.hidden = false;
 		select("#format").textContent = `JPEG · ${preview.naturalWidth} × ${preview.naturalHeight}`;
 		select("#last-frame").textContent =
 			`${preview.naturalWidth} × ${preview.naturalHeight} · ${bytes.length.toLocaleString("ja-JP")} B`;

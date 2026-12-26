@@ -8,14 +8,20 @@ function log(message) {
 }
 log("starting");
 const software = config.softwareJPEG;
+// The SDK exports YUV422, but the installed Bitmap typings omit it.
+const formats = /** @type {typeof Bitmap & { readonly YUV422: number }} */ (Bitmap);
+const imageType = config.fastCAM ? formats.YUV422 : software ? Bitmap.RGB565BE : "jpeg";
 function encode(frame) {
 	return native("xs_camera_encode_jpeg").call(null, frame, camera.width, camera.height);
+}
+function encodeAsync(frame, done, continuous) {
+	native("xs_camera_encode_jpeg").call(null, frame, done, continuous);
 }
 let skip = 0;
 const camera = new Camera({
 	width: config.fastPreview ? 160 : 320,
 	height: config.fastPreview ? 120 : 240,
-	imageType: software ? Bitmap.RGB565BE : "jpeg",
+	imageType,
 	format: "buffer/disposable",
 	onReadable() {
 		const frame = camera.read();
@@ -25,10 +31,22 @@ const camera = new Camera({
 			frame.close();
 			return;
 		}
+		if (config.fastCAM) {
+			const recovery = native("xs_camera_check_exposure").call(null, frame);
+			if (recovery) {
+				const action = Math.abs(recovery) === 2 ? "sensor" : "exposure";
+				log(action + (recovery > 0 ? " restarted" : " restart failed"));
+				skip = 3;
+				frame.close();
+				return;
+			}
+			return server.offerAsync(frame, encodeAsync);
+		}
 		server.offer(frame, software ? encode : undefined);
 	},
 });
-if (camera.imageType !== (software ? Bitmap.RGB565BE : "jpeg")) throw new Error("Unexpected camera format");
+if (camera.imageType !== imageType) throw new Error("Unexpected camera format");
+if (config.fastCAM) camera.configure({ contrast: 25 }); // GC0308 level -1 on the 0..100 scale.
 const controls = {};
 for (const name of Object.keys(camera.configuration)) {
 	controls[name] = { min: 0, max: 100 };
@@ -57,4 +75,5 @@ const server = new CameraServer({
 		skip = 3;
 	},
 });
+if (config.fastCAM) native("xs_camera_init_encoder").call(null);
 camera.start();
