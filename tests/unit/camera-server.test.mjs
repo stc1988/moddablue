@@ -825,3 +825,33 @@ test("async encoder releases frames exactly once and rejects late results across
 	assert.deepEqual(sent.at(-1), [42, 50]);
 	assert.equal(closed, 10);
 });
+
+test("still resolution changes release the previous frame and live requests restore defaults", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const widths = [];
+	const server = new CameraServer({
+		onResolution(width) {
+			widths.push(width);
+		},
+	});
+	const options = globalThis.cameraOptions;
+	const [command, image, , , , live, resolution] = options.services[1].characteristics;
+	assert.deepEqual([...resolution.onRead()], [1]);
+	options.stopAdvertising = options.startAdvertising = () => {};
+	const peer = { maximumWrite: 244, notify() {} };
+	options.onConnect(peer);
+	image.onSubscribe(peer);
+	live.onSubscribe(peer);
+	const write = (...bytes) => command.onWrite(Uint8Array.of(...bytes).buffer, peer);
+	write(7, 3);
+	const frame = new ArrayBuffer(10);
+	frame.close = () => widths.push("closed");
+	server.offer(frame);
+	write(8, 4);
+	write(8, 2);
+	write(9);
+	write(10, 1);
+	write(0, 2, 11);
+	assert.deepEqual(widths, [640, "closed", 320, 0, 0, 0]);
+	options.onDisconnect(peer);
+});

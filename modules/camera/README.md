@@ -44,6 +44,7 @@ Pass these optional constructor settings to support a different JPEG camera.
   metadata responses produce no frame timing line. The appended `mode` is `indicate` or `notify`. Only Indicate measures through peer confirmation.
 - `frameInfo` reports the active `{ imageType: "jpeg", width, height }` at construction.
   Dimensions are integers from 1 to 65535. Omitting the option reports unknown dimensions (both zero).
+- Optional `onResolution(width)` enables the Still Resolution characteristic. After releasing the previous request, the server calls it with 320 or 640 for an explicit still size, or 0 for the default size on a normal shot, live request or MJPEG start. Only offer frames at the requested size after switching. The callback is not called for individual MJPEG frames.
 - `controls` maps supported names to inclusive integer `{ min, max }` ranges within −128…127.
   It defaults to an empty object. Unknown names or invalid ranges throw.
 - With nonempty controls, supply synchronous `readConfiguration()` returning the current values by
@@ -59,15 +60,16 @@ The shutter and all configuration access still require link encryption.
 There is no passkey, MITM protection or allowlist. A nearby new central can pair while advertising.
 Use in a controlled environment.
 
-| Attribute     | UUID                                 | Operation                            |
-| ------------- | ------------------------------------ | ------------------------------------ |
-| Camera        | a21f0100-9392-4c9b-867e-c4f397854210 | Primary service                      |
-| Shutter       | a21f0101-9392-4c9b-867e-c4f397854210 | Encrypted write with response        |
-| Image         | a21f0102-9392-4c9b-867e-c4f397854210 | Indicate                             |
-| Capabilities  | a21f0103-9392-4c9b-867e-c4f397854210 | Encrypted read                       |
-| Configuration | a21f0104-9392-4c9b-867e-c4f397854210 | Encrypted read / write with response |
-| Image Info    | a21f0105-9392-4c9b-867e-c4f397854210 | Encrypted read                       |
-| Live Image    | a21f0106-9392-4c9b-867e-c4f397854210 | Notify                               |
+| Attribute                   | UUID                                 | Operation                            |
+| --------------------------- | ------------------------------------ | ------------------------------------ |
+| Camera                      | a21f0100-9392-4c9b-867e-c4f397854210 | Primary service                      |
+| Shutter                     | a21f0101-9392-4c9b-867e-c4f397854210 | Encrypted write with response        |
+| Image                       | a21f0102-9392-4c9b-867e-c4f397854210 | Indicate                             |
+| Capabilities                | a21f0103-9392-4c9b-867e-c4f397854210 | Encrypted read                       |
+| Configuration               | a21f0104-9392-4c9b-867e-c4f397854210 | Encrypted read / write with response |
+| Image Info                  | a21f0105-9392-4c9b-867e-c4f397854210 | Encrypted read                       |
+| Live Image                  | a21f0106-9392-4c9b-867e-c4f397854210 | Notify                               |
+| Still Resolution (optional) | a21f0107-9392-4c9b-867e-c4f397854210 | Encrypted read                       |
 
 The three metadata characteristics start with version byte 1. Control IDs are 1 brightness,
 2 contrast, 3 saturation, 4 sharpness, 5 denoise and 6 whiteBalance. IDs are unsigned bytes.
@@ -79,7 +81,8 @@ Values and limits are signed int8. Record order has no significance.
   wrong versions and out-of-range values cause the entire write to be ignored. Read back to
   verify the sensor applied the request. Settings persist across shots until changed or restarted.
 - Image Info contains format byte 1 (JPEG), then width and height as little-endian uint16 values.
-  This is a snapshot of the configured output. There is no format selection operation.
+  This is the default size at startup, unchanged by per-shot requests.
+- Still Resolution returns one byte (1). When present, write `[id, 2]` for 320×240 or `[id, 3]` for 640×480 to Shutter with a nonzero ID. Both use Image indications and the same packet and size limits as a one-byte request. Without this feature these requests are ignored. The JPEG carries the received dimensions.
 
 Five seconds after encryption, the ESP32 checks the connection interval. If it exceeds 15 ms,
 the server requests 15 ms with zero peripheral latency and a 4-second supervision timeout once

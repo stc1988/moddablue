@@ -14,6 +14,8 @@ const connect = select("#connect"),
 	photo = select("img"),
 	save = select("a");
 const controls = createControls(select);
+const resolution = select("#resolution");
+const stillOptions = select("#still-options");
 const mode = select("#mode");
 const liveMode = select("#live-mode");
 
@@ -85,6 +87,7 @@ function finish(message) {
 	receiver = undefined;
 	status.textContent = message;
 	shoot.disabled = !shutter;
+	resolution.disabled = !shutter || stillOptions.hidden;
 }
 
 let connection;
@@ -104,6 +107,8 @@ function disconnect(event) {
 	device?.gatt.disconnect();
 	device = shutter = output = undefined;
 	controls.clear();
+	stillOptions.hidden = true;
+	resolution.value = "0";
 	if (save.hidden) sizePreview(320, 240);
 	select("#format").textContent = "";
 	select("#reported-format").textContent = "—";
@@ -199,6 +204,19 @@ connect.onclick = async () => {
 		select("#format").textContent = format;
 		select("#reported-format").textContent = format || "取得できません";
 		select("h1").textContent = current.name || "BLE Camera";
+		stage("静止画の解像度を確認");
+		try {
+			const capability = await (await camera.getCharacteristic(service.replace("0100", "0107")))?.readValue();
+			if (!active()) return;
+			if (capability?.byteLength === 1 && capability.getUint8(0) === 1) {
+				stillOptions.hidden = false;
+				select("#default-size").hidden = width === 320;
+				select("#default-size").textContent = width ? `${width} × ${height}` : "標準";
+				resolution.value = width === 320 ? "2" : "0";
+			}
+		} catch {
+			if (!active()) return;
+		}
 		stage("ライブ通知の探索");
 		let channel;
 		try {
@@ -248,6 +266,7 @@ live.onclick = () => {
 	if (liveOutput) liveMode.textContent = "Notify";
 	stream = { start: performance.now(), frames: 0, notify: !!liveOutput, retries: 0, failures: 0, dropped: 0 };
 	mode.disabled = true;
+	resolution.disabled = true;
 	progress.style.visibility = "hidden";
 	live.textContent = "停止";
 	live.setAttribute("aria-pressed", "true");
@@ -268,7 +287,11 @@ function dropFrame(request) {
 	return capture();
 }
 
-async function retryStill(request) {
+function shutterBytes(id, size) {
+	return size ? Uint8Array.of(id, size) : Uint8Array.of(id);
+}
+
+async function retryStill(request, size) {
 	if (receiver !== request || request.offset || stream) return;
 	// Retire the previous ID before awaiting any BLE operation.
 	id = (id % 255) + 1;
@@ -279,7 +302,7 @@ async function retryStill(request) {
 		await resubscribe(output);
 		if (receiver !== retry) return;
 		retry.sentAt = performance.now();
-		await shutter.writeValueWithResponse(Uint8Array.of(retry.id));
+		await shutter.writeValueWithResponse(shutterBytes(retry.id, size));
 		if (receiver === retry && !retry.offset) {
 			firstPacketTimer = setTimeout(() => {
 				if (receiver === retry && !retry.offset) finish("画像が届きません。カメラを再起動して再接続してください。");
@@ -291,6 +314,8 @@ async function retryStill(request) {
 }
 
 async function capture() {
+	const size = stream || stillOptions.hidden ? 0 : Number(resolution.value);
+	resolution.disabled = true;
 	live.disabled = !stream;
 	shoot.disabled = true;
 	if (!stream) progress.value = 0;
@@ -312,9 +337,9 @@ async function capture() {
 		}
 		request.sentAt = performance.now();
 		const fast = stream?.notify;
-		await shutter.writeValueWithResponse(fast ? Uint8Array.of(request.id, 1) : Uint8Array.of(request.id));
+		await shutter.writeValueWithResponse(shutterBytes(request.id, fast ? 1 : size));
 		if (!stream && receiver === request && !request.offset)
-			firstPacketTimer = setTimeout(() => retryStill(request), 3000);
+			firstPacketTimer = setTimeout(() => retryStill(request, size), 3000);
 		if (fast && request === receiver && !request.offset) {
 			clearTimeout(timer);
 			timer = setTimeout(() => dropFrame(request), 3000);

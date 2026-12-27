@@ -68,3 +68,5 @@ export function cameraControls(ranges, read, apply) {
 		},
 	};
 }
+
+export const stillResolution = "a21f0107-9392-4c9b-867e-c4f397854210";

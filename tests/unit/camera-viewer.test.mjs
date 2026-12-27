@@ -137,6 +137,7 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	await ui["#connect"].onclick();
 	assert.equal(ui["#format"].textContent, "JPEG · 640 × 480");
 	assert.match(ui["#live-mode"].textContent, /未検出/);
+	assert.equal(ui["#still-options"].hidden, true);
 	assert.equal(ui.figure.style.width, "640px");
 	assert.equal(ui.figure.style.aspectRatio, "640 / 480");
 	assert.equal(ui["#brightness"].value, "1");
@@ -253,12 +254,19 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 			[image]: data,
 			[shutter]: command,
 			[service.replace("0100", "0106")]: data,
+			[service.replace("0100", "0107")]: {
+				async readValue() {
+					return new DataView(Uint8Array.of(1).buffer);
+				},
+			},
 			[capabilities]: limits,
 			[configuration]: config,
 		})[uuid];
 	current = [1, 1, 1, 2, 0, 3, 0];
 	subscriptions.length = 0;
 	await ui["#connect"].onclick();
+	assert.equal(ui["#still-options"].hidden, false);
+	ui["#resolution"].value = "3";
 	assert.deepEqual(subscriptions, ["start", "stop", "start", "start", "stop", "start"]);
 	live.onclick();
 	await deliver(7, 0);
@@ -281,7 +289,7 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	assert.match(ui["#live-mode"].textContent, /3枚連続欠落/);
 	live.onclick();
 	await shoot.onclick();
-	assert.equal(writes.at(-1), 13);
+	assert.deepEqual(fast.pop(), [13, 3]);
 	await ui["#connect"].onclick();
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	await ui["#connect"].onclick();
@@ -391,6 +399,16 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	t.mock.timers.tick(15000);
 	assert.match(ui.p.textContent, /接続済み/);
 	assert.equal(shoot.disabled, false);
+	await ui["#connect"].onclick();
+	await ui["#connect"].onclick();
+	ui["#resolution"].value = "3";
+	await shoot.onclick();
+	assert.equal(ui["#resolution"].disabled, true);
+	assert.equal(fast.at(-1)[1], 3);
+	const original = fast.at(-1)[0];
+	t.mock.timers.tick(3000);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(fast.at(-1), [(original % 255) + 1, 3]);
 	await ui["#connect"].onclick();
 	navigator.bluetooth.requestDevice = async () => {
 		throw new DOMException("User cancelled the requestDevice() chooser.", "NotFoundError");

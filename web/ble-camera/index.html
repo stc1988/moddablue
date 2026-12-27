@@ -25,7 +25,7 @@ section{margin-top:20px;padding:14px 18px 18px;background:#192227;border:1px sol
 h2{font-size:16px;margin:0}
 #reset{font-size:14px;padding:6px 12px;color:#82efd2}
 label{display:grid;grid-template-columns:8em minmax(0,1fr) 3em;align-items:center;gap:10px;font-size:14px;margin:10px 0}
-label[for="mode"]{grid-template-columns:auto minmax(0,1fr);margin-bottom:12px}
+label[for="resolution"],label[for="mode"]{grid-template-columns:auto minmax(0,1fr);margin-bottom:12px}
 label[for="smooth"]{grid-template-columns:auto 20px;justify-content:start}#smooth{height:18px}
 label:has(:disabled){color:#849197} input{width:100%;margin:0;accent-color:#82efd2;cursor:pointer;height:28px}
 output{text-align:right;color:#82efd2;font-variant-numeric:tabular-nums}
@@ -48,6 +48,7 @@ td:last-child{color:#82efd2}
 <label for="smooth">MJPEGのブロックノイズ軽減<input type="checkbox" id="smooth" checked></label>
 <progress value="0" max="1"></progress>
 <p role="status"></p>
+<div id="still-options" hidden><label for="resolution">静止画の解像度 <select id="resolution" disabled><option id="default-size" value="0">標準</option><option value="2">320 × 240</option><option value="3">640 × 480</option></select></label></div>
 <label for="mode">ライブ方式 <select id="mode" disabled><option value="pull">1枚ずつ</option><option value="mjpeg">MJPEG 連続配信</option></select></label>
 <footer><button type="button" id="live" aria-pressed="false" disabled>ライブ開始</button><button type="button" id="shoot" disabled>撮影</button><a href="camera.jpg" hidden download>保存</a></footer>
 </div>

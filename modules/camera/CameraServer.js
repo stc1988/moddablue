@@ -11,6 +11,7 @@ import {
 	packet,
 	service,
 	shutter,
+	stillResolution,
 } from "moddablue/camera/protocol";
 import Time from "time";
 import Timer from "timer";
@@ -37,7 +38,7 @@ export default class CameraServer {
 
 	/**
 	 * @param {{adaptiveMJPEG?: boolean, packedMJPEG?: boolean, log?: (message: string) => void, deviceName?: string, frameInfo?: {imageType: "jpeg",width:number,height:number}, controls?: Record<string, {min: number, max: number}>,
-	 * readConfiguration?: () => Record<string, number>, onConfigure?: (changes: Record<string, number>) => void}} [options]
+	 * onResolution?: (width: number) => void, readConfiguration?: () => Record<string, number>, onConfigure?: (changes: Record<string, number>) => void}} [options]
 	 */
 	constructor({
 		adaptiveMJPEG = false,
@@ -46,6 +47,7 @@ export default class CameraServer {
 		deviceName = "BLE Camera",
 		frameInfo,
 		controls = {},
+		onResolution,
 		readConfiguration,
 		onConfigure,
 	} = {}) {
@@ -97,6 +99,7 @@ export default class CameraServer {
 								if (bytes[0] === 0 && bytes[1] !== 1) {
 									if (bytes.length === 3 && bytes[1] === 2 && bytes[2] && owner.#liveOutput) {
 										owner.#cancel();
+										onResolution?.(0);
 										owner.#stream = {
 											next: bytes[2],
 											credits: 2,
@@ -145,13 +148,15 @@ export default class CameraServer {
 									return;
 								}
 								const live = bytes.length === 2 && bytes[1] === 1 && !!owner.#liveOutput;
-								if (bytes.length !== 1 && !live) {
+								const still = bytes.length === 2 && onResolution && (bytes[1] === 2 || bytes[1] === 3);
+								if (bytes.length !== 1 && !live && !still) {
 									log?.("shutter ignored: invalid request or Live Image not subscribed");
 									return;
 								}
 								const id = bytes[0];
 								if (!id) return;
 								owner.#cancel();
+								onResolution?.(still ? (bytes[1] === 2 ? 320 : 640) : 0);
 								owner.#job = { id, live, started: Time.ticks, timeout: Timer.set(() => owner.#cancel(), 60000) };
 							},
 						},
@@ -205,6 +210,17 @@ export default class CameraServer {
 								owner.#liveOutput = undefined;
 							},
 						},
+						...(onResolution
+							? [
+									{
+										uuid: stillResolution,
+										properties: properties.readEncrypted,
+										onRead() {
+											return Uint8Array.of(1);
+										},
+									},
+								]
+							: []),
 					],
 				},
 			],
