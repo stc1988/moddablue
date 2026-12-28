@@ -1,0 +1,7 @@
+{
+	"include": ["$(EMBEDDED)/io/bluetoothle/central"],
+	"modules": {
+		"moddablue/switchbot-meter": "./SwitchBotMeter",
+		"moddablue/switchbot-meter/internal/decode": "./decode"
+	}
+}
