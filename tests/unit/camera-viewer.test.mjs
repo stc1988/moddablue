@@ -36,6 +36,11 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	const command = {
 		async writeValueWithResponse(bytes) {
 			if (bytes[0] === 0) {
+				if (bytes[1] === 7) {
+					const payload = cached ? Uint8Array.of(2, 3, 128, 2, 224, 1) : Uint8Array.of(0);
+					receive({ target: { value: new DataView(packet(payload, 0, 0, 244).buffer) } });
+					return;
+				}
 				if (bytes[1] !== 1) {
 					fast.push([...bytes]);
 					return;
@@ -93,6 +98,11 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 		disconnect() {},
 	};
 	const device = { gatt, addEventListener() {}, removeEventListener() {} };
+	globalThis.Option = class {
+		constructor(text, value) {
+			Object.assign(this, { text, value });
+		}
+	};
 	globalThis.document = {
 		querySelector(key) {
 			ui[key] ??= {
@@ -107,6 +117,9 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 					return Number(this.value);
 				},
 				setAttribute() {},
+				replaceChildren(...options) {
+					this.options = options;
+				},
 			};
 			return ui[key];
 		},
@@ -128,6 +141,7 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 		if (ui.a?.href) URL.revokeObjectURL(ui.a.href);
 		Reflect.deleteProperty(navigator, "bluetooth");
 		Reflect.deleteProperty(globalThis, "document");
+		Reflect.deleteProperty(globalThis, "Option");
 		Reflect.deleteProperty(globalThis, "Image");
 	});
 	await import("../../web/ble-camera/viewer.mjs");
@@ -137,7 +151,11 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	await ui["#connect"].onclick();
 	assert.equal(ui["#format"].textContent, "JPEG · 640 × 480");
 	assert.match(ui["#live-mode"].textContent, /未検出/);
-	assert.equal(ui["#still-options"].hidden, true);
+	assert.deepEqual(
+		ui["#resolution"].options.map((o) => o.text),
+		["640 × 480（既定）"],
+	);
+	assert.equal(ui["#resolution"].disabled, true);
 	assert.equal(ui.figure.style.width, "640px");
 	assert.equal(ui.figure.style.aspectRatio, "640 / 480");
 	assert.equal(ui["#brightness"].value, "1");
@@ -188,6 +206,12 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	const photo = ui.img.src;
 	const zoom = ui["#zoom"];
 	assert.equal(zoom.value, "100");
+	for (const percent of [25, 50, 75]) {
+		zoom.value = String(percent);
+		zoom.oninput();
+		assert.equal(ui.figure.style.width, `${(320 * percent) / 100}px`);
+		assert.equal(ui["#zoom-value"].value, `${percent}%`);
+	}
 	zoom.value = "200";
 	zoom.oninput();
 	assert.equal(ui.figure.style.width, "640px");
@@ -242,6 +266,7 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	await ui["#connect"].onclick();
 	cached = true;
 	await ui["#connect"].onclick();
+	assert.equal(ui["#resolution"].disabled, false);
 	assert.equal(ui["#brightness"].disabled, false);
 	assert.equal(ui["#reported-format"].textContent, "JPEG · 320 × 240");
 	ui["#brightness"].value = "-2";
@@ -254,9 +279,14 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 			[image]: data,
 			[shutter]: command,
 			[service.replace("0100", "0106")]: data,
+			[imageInfo]: {
+				async readValue() {
+					return new DataView(encodeImageInfo({ width: 320, height: 240 }).buffer);
+				},
+			},
 			[service.replace("0100", "0107")]: {
 				async readValue() {
-					return new DataView(Uint8Array.of(1).buffer);
+					return new DataView(Uint8Array.of(2, 2, 64, 1, 240, 0, 3, 128, 2, 224, 1).buffer);
 				},
 			},
 			[capabilities]: limits,
@@ -264,8 +294,14 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 		})[uuid];
 	current = [1, 1, 1, 2, 0, 3, 0];
 	subscriptions.length = 0;
+	assert.equal(ui["#resolution"].disabled, true);
 	await ui["#connect"].onclick();
-	assert.equal(ui["#still-options"].hidden, false);
+	assert.equal(ui["#resolution"].disabled, false);
+	assert.deepEqual(
+		ui["#resolution"].options.map((o) => o.text),
+		["320 × 240（既定）", "640 × 480"],
+	);
+	assert.equal(ui["#resolution"].value, "0");
 	ui["#resolution"].value = "3";
 	assert.deepEqual(subscriptions, ["start", "stop", "start", "start", "stop", "start"]);
 	live.onclick();
@@ -464,4 +500,18 @@ test("normalized sliders accept sensor rounding and preserve pending edits", asy
 		[1, 1, 1],
 		[1, 1, 100],
 	]);
+});
+
+test("still choices follow advertised IDs and fall back to the default for invalid lists", async () => {
+	const { stillSizes } = await import("../../web/ble-camera/resolutions.mjs");
+	const parse = (...bytes) => stillSizes(160, 120, new DataView(Uint8Array.of(...bytes).buffer));
+	const defaults = [{ id: 0, width: 160, height: 120 }];
+	assert.deepEqual(parse(2, 9, 128, 2, 224, 1), [...defaults, { id: 9, width: 640, height: 480 }]);
+	assert.deepEqual(parse(1), [...defaults, { id: 2, width: 320, height: 240 }, { id: 3, width: 640, height: 480 }]);
+	assert.deepEqual(stillSizes(320, 240, new DataView(Uint8Array.of(1).buffer)), [
+		{ id: 0, width: 320, height: 240 },
+		{ id: 3, width: 640, height: 480 },
+	]);
+	for (const bytes of [[0], [1, 2], [2, 9, 128], [2, 1, 128, 2, 224, 1], [2, 9, 128, 2, 224, 1, 9, 64, 1, 240, 0]])
+		assert.deepEqual(parse(...bytes), defaults);
 });

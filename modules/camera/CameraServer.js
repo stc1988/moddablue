@@ -38,7 +38,7 @@ export default class CameraServer {
 
 	/**
 	 * @param {{adaptiveMJPEG?: boolean, packedMJPEG?: boolean, log?: (message: string) => void, deviceName?: string, frameInfo?: {imageType: "jpeg",width:number,height:number}, controls?: Record<string, {min: number, max: number}>,
-	 * onResolution?: (width: number) => void, readConfiguration?: () => Record<string, number>, onConfigure?: (changes: Record<string, number>) => void}} [options]
+	 * stillSizes?: {id:number,width:number,height:number}[], onResolution?: (width: number) => void, readConfiguration?: () => Record<string, number>, onConfigure?: (changes: Record<string, number>) => void}} [options]
 	 */
 	constructor({
 		adaptiveMJPEG = false,
@@ -47,6 +47,7 @@ export default class CameraServer {
 		deviceName = "BLE Camera",
 		frameInfo,
 		controls = {},
+		stillSizes,
 		onResolution,
 		readConfiguration,
 		onConfigure,
@@ -65,6 +66,39 @@ export default class CameraServer {
 			: { flags: 6, services: [service] };
 		const response = short ? undefined : { name: deviceName };
 		const info = encodeImageInfo(frameInfo);
+		// Keep callback-only applications on the original one-byte capability.
+		const widths = new Map();
+		let resolutionInfo = Uint8Array.of(1);
+		if (stillSizes !== undefined) {
+			if (
+				!onResolution ||
+				!frameInfo?.width ||
+				!Array.isArray(stillSizes) ||
+				!stillSizes.length ||
+				stillSizes.length > 4
+			)
+				throw new RangeError("Still sizes require a default, a callback and 1–4 entries");
+			const list = [2];
+			for (const { id, width, height } of stillSizes) {
+				if (
+					!Number.isInteger(id) ||
+					id < 2 ||
+					id > 255 ||
+					widths.has(id) ||
+					!width ||
+					!height ||
+					[...widths.values()].includes(width) ||
+					(width === frameInfo.width && height !== frameInfo.height)
+				)
+					throw new RangeError("Invalid still size");
+				widths.set(id, width);
+				list.push(id, ...encodeImageInfo({ width, height }).subarray(2));
+			}
+			resolutionInfo = Uint8Array.from(list);
+		} else if (onResolution) {
+			widths.set(2, 320);
+			widths.set(3, 640);
+		}
 		const settings = cameraControls(controls, readConfiguration, onConfigure);
 		this.#log = log;
 		const owner = this;
@@ -97,6 +131,12 @@ export default class CameraServer {
 								// ID zero carries control commands.
 								const bytes = new Uint8Array(buffer);
 								if (bytes[0] === 0 && bytes[1] !== 1) {
+									if (bytes.length === 2 && bytes[1] === 7) {
+										owner.#cancel();
+										owner.#job = { id: 0, timeout: Timer.set(() => owner.#cancel(), 5000) };
+										owner.#send(onResolution ? resolutionInfo : Uint8Array.of(0));
+										return;
+									}
 									if (bytes.length === 3 && bytes[1] === 2 && bytes[2] && owner.#liveOutput) {
 										owner.#cancel();
 										onResolution?.(0);
@@ -148,7 +188,7 @@ export default class CameraServer {
 									return;
 								}
 								const live = bytes.length === 2 && bytes[1] === 1 && !!owner.#liveOutput;
-								const still = bytes.length === 2 && onResolution && (bytes[1] === 2 || bytes[1] === 3);
+								const still = bytes.length === 2 && widths.get(bytes[1]);
 								if (bytes.length !== 1 && !live && !still) {
 									log?.("shutter ignored: invalid request or Live Image not subscribed");
 									return;
@@ -156,7 +196,7 @@ export default class CameraServer {
 								const id = bytes[0];
 								if (!id) return;
 								owner.#cancel();
-								onResolution?.(still ? (bytes[1] === 2 ? 320 : 640) : 0);
+								onResolution?.(still || 0);
 								owner.#job = { id, live, started: Time.ticks, timeout: Timer.set(() => owner.#cancel(), 60000) };
 							},
 						},
@@ -216,7 +256,7 @@ export default class CameraServer {
 										uuid: stillResolution,
 										properties: properties.readEncrypted,
 										onRead() {
-											return Uint8Array.of(1);
+											return resolutionInfo;
 										},
 									},
 								]

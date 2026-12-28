@@ -84,13 +84,20 @@ for (const name of Object.keys(camera.configuration)) {
 	controls[name] = { min: 0, max: 100 };
 }
 log(`${camera.identification.model} JPEG ${camera.width}x${camera.height} controls=${Object.keys(controls).join(",")}`);
+const canSwitch = !software && camera.identification.model === "OV3660";
 const server = new CameraServer({
 	packedMJPEG: config.packedMJPEG === true,
 	adaptiveMJPEG: config.adaptiveMJPEG === "true",
 	log,
 	frameInfo: { imageType: "jpeg", width: camera.width, height: camera.height },
 	controls,
-	onResolution: software
+	stillSizes: !canSwitch
+		? undefined
+		: [
+				{ id: 2, width: 320, height: 240 },
+				{ id: 3, width: 640, height: 480 },
+			],
+	onResolution: !canSwitch
 		? undefined
 		: (width) => {
 				targetWidth = width || defaultWidth;

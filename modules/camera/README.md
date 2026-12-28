@@ -44,7 +44,8 @@ Pass these optional constructor settings to support a different JPEG camera.
   metadata responses produce no frame timing line. The appended `mode` is `indicate` or `notify`. Only Indicate measures through peer confirmation.
 - `frameInfo` reports the active `{ imageType: "jpeg", width, height }` at construction.
   Dimensions are integers from 1 to 65535. Omitting the option reports unknown dimensions (both zero).
-- Optional `onResolution(width)` enables the Still Resolution characteristic. After releasing the previous request, the server calls it with 320 or 640 for an explicit still size, or 0 for the default size on a normal shot, live request or MJPEG start. Only offer frames at the requested size after switching. The callback is not called for individual MJPEG frames.
+- Optional `onResolution(width)` enables the Still Resolution characteristic. After releasing the previous request, the server calls it with the selected width for an explicit still size, or 0 for the default size on a normal shot, live request or MJPEG start. Only offer frames at the requested size after switching. The callback is not called for individual MJPEG frames.
+- Optional `stillSizes` requires `onResolution` and nonzero `frameInfo` dimensions. Supply 1–4 entries such as `[{id: 3, width: 640, height: 480}]`. IDs are unique integers from 2 to 255. Widths must be unique and both dimensions must be integers from 1 to 65535. A width matching the default must have the same height. Without this option, callback-only applications retain version 1 (IDs 2 and 3 for widths 320 and 640).
 - `controls` maps supported names to inclusive integer `{ min, max }` ranges within −128…127.
   It defaults to an empty object. Unknown names or invalid ranges throw.
 - With nonempty controls, supply synchronous `readConfiguration()` returning the current values by
@@ -82,7 +83,7 @@ Values and limits are signed int8. Record order has no significance.
   verify the sensor applied the request. Settings persist across shots until changed or restarted.
 - Image Info contains format byte 1 (JPEG), then width and height as little-endian uint16 values.
   This is the default size at startup, unchanged by per-shot requests.
-- Still Resolution returns one byte (1). When present, write `[id, 2]` for 320×240 or `[id, 3]` for 640×480 to Shutter with a nonzero ID. Both use Image indications and the same packet and size limits as a one-byte request. Without this feature these requests are ignored. The JPEG carries the received dimensions.
+- Still Resolution version 2 starts with byte 2 followed by 1–4 five-byte records (Shutter size ID, uint16 LE width, uint16 LE height). Combine these with the Image Info default, showing identical dimensions once. Send a one-byte request for the default or `[requestId, sizeId]` for a listed size. Unlisted size IDs are ignored except 1, reserved for live requests. The JPEG carries the actual dimensions. Legacy value `01` implies 2 for 320×240 and 3 for 640×480 but has no explicit list. The viewer recognizes both versions. Missing or invalid capability data or unknown default dimensions restrict it to the default.
 
 Five seconds after encryption, the ESP32 checks the connection interval. If it exceeds 15 ms,
 the server requests 15 ms with zero peripheral latency and a 4-second supervision timeout once
@@ -90,6 +91,8 @@ per connection. The central can decline or choose another interval. Image transf
 the negotiated parameters. The firmware logs the initial interval, the request status if attempted,
 and a second interval sample three seconds later. The ESP32 binding uses the Moddable NimBLE
 peripheral helper `xs_ble_server_get_conn_handle`.
+
+If Still Resolution is missing from the GATT cache or cannot be read, subscribe to Image and write `[0, 7]` to Shutter. This cancels the previous request and returns the same capability bytes (one zero byte for fixed-size cameras) via Image with ID 0 and a five-second server deadline. The viewer waits up to 1.5 seconds for this optional response.
 
 Subscribe to Image, then write a one-byte request ID (1–255) to Shutter. Invalid or unsubscribed
 requests are ignored. Each valid request replaces the previous one and selects the next offered JPEG.

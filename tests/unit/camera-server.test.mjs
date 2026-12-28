@@ -142,7 +142,7 @@ test("camera advertises sensor-specific limits and validates partial writes atom
 });
 
 test("cached GATT layout supports fragmented metadata and configuration readback", async () => {
-	const { snapshot } = await import("../../web/ble-camera/metadata.mjs");
+	const { snapshot, resolutionSnapshot } = await import("../../web/ble-camera/metadata.mjs");
 	const values = { brightness: 0 };
 	new CameraServer({
 		frameInfo: { imageType: "jpeg", width: 320, height: 240 },
@@ -177,6 +177,7 @@ test("cached GATT layout supports fragmented metadata and configuration readback
 			command.onWrite(bytes.buffer, peer);
 		},
 	};
+	assert.equal((await resolutionSnapshot(shutter, data)).getUint8(0), 0);
 	const initial = await snapshot(shutter, data);
 	assert.equal(initial.info.getUint16(2, true), 320);
 	assert.equal(initial.limits.getInt8(2), -3);
@@ -853,5 +854,31 @@ test("still resolution changes release the previous frame and live requests rest
 	write(10, 1);
 	write(0, 2, 11);
 	assert.deepEqual(widths, [640, "closed", 320, 0, 0, 0]);
+	options.onDisconnect(peer);
+});
+
+test("only advertised still IDs can change the camera width", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const widths = [];
+	const settings = {
+		frameInfo: { imageType: "jpeg", width: 160, height: 120 },
+		onResolution: (width) => widths.push(width),
+		stillSizes: [{ id: 9, width: 640, height: 480 }],
+	};
+	assert.throws(
+		() => new CameraServer({ ...settings, stillSizes: [...settings.stillSizes, ...settings.stillSizes] }),
+		RangeError,
+	);
+	new CameraServer(settings);
+	const options = globalThis.cameraOptions;
+	const [command, image, , , info, , resolution] = options.services[1].characteristics;
+	assert.deepEqual([...info.onRead()], [1, 1, 160, 0, 120, 0]);
+	assert.deepEqual([...resolution.onRead()], [2, 9, 128, 2, 224, 1]);
+	options.stopAdvertising = options.startAdvertising = () => {};
+	const peer = { maximumWrite: 244, notify() {} };
+	options.onConnect(peer);
+	image.onSubscribe(peer);
+	for (const id of [2, 3, 9]) command.onWrite(Uint8Array.of(7, id).buffer, peer);
+	assert.deepEqual(widths, [640]);
 	options.onDisconnect(peer);
 });

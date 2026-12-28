@@ -1,7 +1,8 @@
 import { createControls } from "./controls.mjs";
 import { deblock } from "./deblock.mjs";
-import { snapshot } from "./metadata.mjs";
+import { resolutionSnapshot, snapshot } from "./metadata.mjs";
 import { prefixSize, Receiver, unpackJPEG } from "./receiver.js";
+import { stillSizes } from "./resolutions.mjs";
 import { scanStart, unpackScan } from "./scan.mjs";
 
 const service = "a21f0100-9392-4c9b-867e-c4f397854210";
@@ -15,7 +16,7 @@ const connect = select("#connect"),
 	save = select("a");
 const controls = createControls(select);
 const resolution = select("#resolution");
-const stillOptions = select("#still-options");
+let sizes = [];
 const mode = select("#mode");
 const liveMode = select("#live-mode");
 
@@ -87,7 +88,7 @@ function finish(message) {
 	receiver = undefined;
 	status.textContent = message;
 	shoot.disabled = !shutter;
-	resolution.disabled = !shutter || stillOptions.hidden;
+	resolution.disabled = !shutter || sizes.length < 2;
 }
 
 let connection;
@@ -107,8 +108,9 @@ function disconnect(event) {
 	device?.gatt.disconnect();
 	device = shutter = output = undefined;
 	controls.clear();
-	stillOptions.hidden = true;
-	resolution.value = "0";
+	sizes = [];
+	select("#size-note").textContent = "";
+	resolution.replaceChildren(new Option("接続待ち", "0"));
 	if (save.hidden) sizePreview(320, 240);
 	select("#format").textContent = "";
 	select("#reported-format").textContent = "—";
@@ -131,6 +133,7 @@ if (!navigator.bluetooth) {
 connect.onclick = async () => {
 	if (device) return disconnect();
 	connect.disabled = true;
+	resolution.disabled = true;
 	const attempt = { timeout: undefined };
 	connection = attempt;
 	const active = () => connection === attempt;
@@ -205,18 +208,35 @@ connect.onclick = async () => {
 		select("#reported-format").textContent = format || "取得できません";
 		select("h1").textContent = current.name || "BLE Camera";
 		stage("静止画の解像度を確認");
+		let capability;
+		let note = "解像度の切り替え情報が見つかりません。";
 		try {
-			const capability = await (await camera.getCharacteristic(service.replace("0100", "0107")))?.readValue();
-			if (!active()) return;
-			if (capability?.byteLength === 1 && capability.getUint8(0) === 1) {
-				stillOptions.hidden = false;
-				select("#default-size").hidden = width === 320;
-				select("#default-size").textContent = width ? `${width} × ${height}` : "標準";
-				resolution.value = width === 320 ? "2" : "0";
+			capability = await (await camera.getCharacteristic(service.replace("0100", "0107")))?.readValue();
+		} catch (error) {
+			if (error.name !== "NotFoundError") note = `解像度の読み取りに失敗しました（${error.name}）。`;
+		}
+		if (!active()) return;
+		if (!capability && width && height) {
+			stage("撮影経路で解像度を確認");
+			try {
+				capability = await resolutionSnapshot(command, data);
+			} catch {
+				note = "解像度の切り替え情報を取得できません。ファームウェアを確認してください。";
 			}
-		} catch {
 			if (!active()) return;
 		}
+		sizes = stillSizes(width, height, capability);
+		if (!width || !height) note = "既定の解像度を取得できませんでした。";
+		else if (capability?.byteLength === 1 && capability.getUint8(0) === 0) note = "このカメラは固定解像度です。";
+		else if (capability) note = "追加の解像度を確認できませんでした。";
+		select("#size-note").textContent = sizes.length > 1 ? "" : note;
+		resolution.replaceChildren(
+			...sizes.map(({ id, width, height }) => {
+				const label = width && height ? `${width} × ${height}` : "サイズ不明";
+				return new Option(id ? label : `${label}（既定）`, String(id));
+			}),
+		);
+		resolution.value = "0";
 		stage("ライブ通知の探索");
 		let channel;
 		try {
@@ -314,7 +334,7 @@ async function retryStill(request, size) {
 }
 
 async function capture() {
-	const size = stream || stillOptions.hidden ? 0 : Number(resolution.value);
+	const size = stream ? 0 : (sizes.find((size) => size.id === Number(resolution.value))?.id ?? 0);
 	resolution.disabled = true;
 	live.disabled = !stream;
 	shoot.disabled = true;

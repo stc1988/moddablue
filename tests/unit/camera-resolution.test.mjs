@@ -56,6 +56,10 @@ test("M12 reopens only when dimensions change and reapplies controls before offe
 		Reflect.deleteProperty(globalThis, "native");
 	});
 	await import("../../examples/ble-camera/main.js");
+	assert.deepEqual(options.stillSizes, [
+		{ id: 2, width: 320, height: 240 },
+		{ id: 3, width: 640, height: 480 },
+	]);
 	options.onConfigure({ contrast: 75 });
 	for (const width of [640, 320]) {
 		const previous = camera;
