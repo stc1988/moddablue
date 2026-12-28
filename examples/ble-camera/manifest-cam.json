@@ -1,0 +1,15 @@
+{
+	"include": ["./manifest.json"],
+	"platforms": {
+		"esp32/m5atom_s3r_cam": {
+			"config": { "fastCAM": true, "adaptiveMJPEG": "true", "packedMJPEG": true },
+			"esp32Config": {
+				"CONFIG_ESP32S3_DATA_CACHE_LINE_64B": "y",
+				"CONFIG_COMPILER_OPTIMIZATION_SIZE": "n",
+				"CONFIG_COMPILER_OPTIMIZATION_PERF": "y"
+			},
+			"defines": { "camera": { "fast_cam": 1, "stream_quality": 10, "xclk_freq_hz": 24000000 } },
+			"dependency": [{ "name": "esp_new_jpeg", "version": "^0.5.1" }]
+		}
+	}
+}

@@ -1,0 +1,9 @@
+{
+	"include": ["./manifest.json"],
+	"platforms": {
+		"esp32/m5atom_s3r_m12": {
+			"config": { "fastPreview": true, "adaptiveMJPEG": "true" },
+			"defines": { "camera": { "xclk_freq_hz": 22857142 } }
+		}
+	}
+}

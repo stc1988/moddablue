@@ -19,7 +19,7 @@ export function createControls(select) {
 		const input = select(`#${key}`);
 		const display = select(`#${key}-value`);
 		input.oninput = () => {
-			display.value = input.valueAsNumber > 0 ? `+${input.value}` : input.value;
+			display.value = Number(input.min) < 0 && input.valueAsNumber > 0 ? `+${input.value}` : input.value;
 		};
 		return {
 			input,
@@ -138,7 +138,17 @@ export function createControls(select) {
 			}
 			if (characteristic !== config) return;
 			showValues(values);
-			if (changes.some(({ field, value }) => field.current !== value)) throw new Error("設定値が一致しません");
+			for (const { field, value } of changes) {
+				const { input, current } = field;
+				if (current === value) continue;
+				if (input.min !== "0" || input.max !== "100" || !Number.isInteger(current) || current < 0 || current > 100)
+					throw new Error("設定値が一致しません");
+				// A sensor may quantize the request. Preserve edits made during the write.
+				if (input.valueAsNumber === value) {
+					input.value = String(current);
+					input.oninput();
+				}
+			}
 		})();
 	}
 	return {

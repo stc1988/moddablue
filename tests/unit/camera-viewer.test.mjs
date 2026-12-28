@@ -19,10 +19,14 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	let receive;
 	let cached = false;
 	let stops = 0;
+	const subscriptions = [];
 	const data = {
-		async startNotifications() {},
+		async startNotifications() {
+			subscriptions.push("start");
+		},
 		async stopNotifications() {
 			stops++;
+			subscriptions.push("stop");
 		},
 		addEventListener(_, handler) {
 			receive = handler;
@@ -133,6 +137,7 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	await ui["#connect"].onclick();
 	assert.equal(ui["#format"].textContent, "JPEG · 640 × 480");
 	assert.match(ui["#live-mode"].textContent, /未検出/);
+	assert.equal(ui["#still-options"].hidden, true);
 	assert.equal(ui.figure.style.width, "640px");
 	assert.equal(ui.figure.style.aspectRatio, "640 / 480");
 	assert.equal(ui["#brightness"].value, "1");
@@ -249,11 +254,20 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 			[image]: data,
 			[shutter]: command,
 			[service.replace("0100", "0106")]: data,
+			[service.replace("0100", "0107")]: {
+				async readValue() {
+					return new DataView(Uint8Array.of(1).buffer);
+				},
+			},
 			[capabilities]: limits,
 			[configuration]: config,
 		})[uuid];
 	current = [1, 1, 1, 2, 0, 3, 0];
+	subscriptions.length = 0;
 	await ui["#connect"].onclick();
+	assert.equal(ui["#still-options"].hidden, false);
+	ui["#resolution"].value = "3";
+	assert.deepEqual(subscriptions, ["start", "stop", "start", "start", "stop", "start"]);
 	live.onclick();
 	await deliver(7, 0);
 	await deliver(7, 15);
@@ -275,7 +289,7 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	assert.match(ui["#live-mode"].textContent, /3枚連続欠落/);
 	live.onclick();
 	await shoot.onclick();
-	assert.equal(writes.at(-1), 13);
+	assert.deepEqual(fast.pop(), [13, 3]);
 	await ui["#connect"].onclick();
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	await ui["#connect"].onclick();
@@ -302,10 +316,15 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	await live.onclick();
 	assert.equal(ui.progress.style.visibility, "hidden");
 	assert.deepEqual(fast.at(-1), [0, 2, 18]);
-	for (const id of [18, 19]) {
-		await deliver(id, 0);
-		await deliver(id, 15);
-	}
+	const beforeGrant = fast.length;
+	await deliver(18, 0);
+	await deliver(18, 15);
+	await deliver(20, 0);
+	assert.equal(fast.length, beforeGrant);
+	await deliver(19, 0);
+	assert.deepEqual(fast.slice(beforeGrant), [[0, 4]]);
+	await deliver(19, 15);
+	assert.equal(fast.length, beforeGrant + 1);
 	assert.match(ui.p.textContent, /MJPEG/);
 	assert.deepEqual(fast.at(-1), [0, 4]);
 	await live.onclick();
@@ -339,9 +358,11 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	await slow;
 	assert.equal(ui["#frame-id"].textContent, String(next + 2));
 	assert.match(ui.p.textContent, /欠落 1/);
+	subscriptions.length = 0;
 	t.mock.timers.tick(3000);
 	await new Promise((resolve) => setImmediate(resolve));
 	assert.equal(ui["#mode"].value, "mjpeg");
+	assert.deepEqual(subscriptions, ["stop", "start", "stop", "start"]);
 	assert.equal(fast.at(-1)[1], 2);
 	const retry = fast.at(-1)[2];
 	await deliver(retry, 0);
@@ -379,10 +400,68 @@ test("live viewer requests one frame at a time and ignores late data after stop"
 	assert.match(ui.p.textContent, /接続済み/);
 	assert.equal(shoot.disabled, false);
 	await ui["#connect"].onclick();
+	await ui["#connect"].onclick();
+	ui["#resolution"].value = "3";
+	await shoot.onclick();
+	assert.equal(ui["#resolution"].disabled, true);
+	assert.equal(fast.at(-1)[1], 3);
+	const original = fast.at(-1)[0];
+	t.mock.timers.tick(3000);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(fast.at(-1), [(original % 255) + 1, 3]);
+	await ui["#connect"].onclick();
 	navigator.bluetooth.requestDevice = async () => {
 		throw new DOMException("User cancelled the requestDevice() chooser.", "NotFoundError");
 	};
 	await ui["#connect"].onclick();
 	assert.match(ui.p.textContent, /選択されませんでした/);
 	assert.equal(ui["#connect"].disabled, false);
+});
+
+test("normalized sliders accept sensor rounding and preserve pending edits", async () => {
+	const { createControls } = await import("../../web/ble-camera/controls.mjs");
+	const ui = {};
+	const controls = createControls(
+		(key) =>
+			(ui[key] ??= {
+				disabled: true,
+				get valueAsNumber() {
+					return Number(this.value);
+				},
+			}),
+	);
+	const view = (...bytes) => new DataView(Uint8Array.from(bytes).buffer);
+	let current = 50;
+	const writes = [];
+	const camera = {
+		getCharacteristic(uuid) {
+			if (uuid === capabilities) return { readValue: () => view(1, 1, 0, 100) };
+			return {
+				readValue: () => view(1, 1, current),
+				writeValueWithResponse(bytes) {
+					writes.push([...bytes]);
+					current = Math.round(bytes[2] / 25) * 25;
+				},
+			};
+		},
+	};
+	await controls.load(camera, service, () => true);
+	const input = ui["#brightness"];
+	assert.deepEqual([input.min, input.max, ui["#brightness-value"].value], ["0", "100", "50"]);
+	input.value = "71";
+	await controls.apply();
+	assert.equal(input.value, "75");
+	assert.equal(controls.changed(), false);
+	input.value = "1";
+	const applying = controls.apply();
+	input.value = "100";
+	await applying;
+	assert.equal(ui["#brightness-reported"].textContent, "0");
+	assert.equal(controls.changed(), true);
+	await controls.apply();
+	assert.deepEqual(writes, [
+		[1, 1, 71],
+		[1, 1, 1],
+		[1, 1, 100],
+	]);
 });

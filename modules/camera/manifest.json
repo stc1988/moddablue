@@ -1,4 +1,4 @@
 {
-	"include": ["$(EMBEDDED)/io/bluetoothle/peripheral"],
+	"include": ["$(EMBEDDED)/io/bluetoothle/peripheral", "$(MODDABLE)/modules/data/zlib/manifest_deflate.json"],
 	"modules": { "moddablue/camera": "./CameraServer", "moddablue/camera/protocol": "./protocol" }
 }

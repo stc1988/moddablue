@@ -1,3 +1,4 @@
+#include <string.h>
 #include "xsmc.h"
 #include "host/ble_hs.h"
 #include "host/ble_gap.h"
@@ -115,4 +116,41 @@ void xs_camera_connection_interval(xsMachine *the)
 	};
 	int result = ble_gap_update_params(handle, &params);
 	printf("BLE Camera request 15 ms: status=%d\n", result);
+}
+
+void xs_camera_same_prefix(xsMachine *the)
+{
+	void *bytes, *prefix;
+	xsUnsignedValue length, n;
+	xsmcGetBufferReadable(xsArg(0), &bytes, &length);
+	xsmcGetBufferReadable(xsArg(1), &prefix, &n);
+	xsmcSetBoolean(xsResult, n < length && !memcmp(bytes, prefix, n));
+}
+
+#include "scan.h"
+#include <stdlib.h>
+
+void xs_camera_pack_scan(xsMachine *the)
+{
+	uint8_t *bytes, *prefix;
+	xsUnsignedValue length, n;
+	xsmcGetBufferReadable(xsArg(0), (void **)&bytes, &length);
+	xsmcGetBufferReadable(xsArg(1), (void **)&prefix, &n);
+	if (n != SCAN_START || length <= n || length > 65535 || memcmp(bytes, prefix, n))
+		return;
+	// Only use the OV3660 predictor when the first Huffman table starts at byte 158.
+	if (bytes[158] != 0xff || bytes[159] != 0xc4) return;
+	ScanModel *model = malloc(sizeof(ScanModel) + length);
+	if (!model) return;
+	uint8_t *out = (uint8_t *)(model + 1);
+	size_t used = pack_scan(model, bytes, length, out);
+	xsTry {
+		if (used && used < length)
+			xsmcSetArrayBuffer(xsResult, out, used);
+	}
+	xsCatch {
+		free(model);
+		xsThrow(xsException);
+	}
+	free(model);
 }

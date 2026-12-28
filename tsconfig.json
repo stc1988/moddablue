@@ -13,6 +13,8 @@
 		"noImplicitThis": false,
 		"strictNullChecks": false,
 		"paths": {
+			"moddablue/switchbot-meter": ["./modules/switchbot-meter/SwitchBotMeter"],
+			"moddablue/switchbot-meter/internal/decode": ["./modules/switchbot-meter/decode"],
 			"moddablue/camera": ["./modules/camera/CameraServer"],
 			"moddablue/camera/protocol": ["./modules/camera/protocol"],
 			"moddablue/codex-controller/internal/protocol": ["./modules/codex-controller/CodexProtocol"],

@@ -1,6 +1,8 @@
 import { createControls } from "./controls.mjs";
+import { deblock } from "./deblock.mjs";
 import { snapshot } from "./metadata.mjs";
-import { Receiver } from "./receiver.js";
+import { prefixSize, Receiver, unpackJPEG } from "./receiver.js";
+import { scanStart, unpackScan } from "./scan.mjs";
 
 const service = "a21f0100-9392-4c9b-867e-c4f397854210";
 const select = (s) => document.querySelector(s);
@@ -12,6 +14,8 @@ const connect = select("#connect"),
 	photo = select("img"),
 	save = select("a");
 const controls = createControls(select);
+const resolution = select("#resolution");
+const stillOptions = select("#still-options");
 const mode = select("#mode");
 const liveMode = select("#live-mode");
 
@@ -24,6 +28,20 @@ let device,
 	timer,
 	stream,
 	id = 0;
+
+const canvas = select("canvas");
+const smooth = select("#smooth");
+let context;
+function smoothPreview(image) {
+	if (!smooth.checked || image.naturalWidth !== 320 || image.naturalHeight !== 240) return false;
+	context ??= canvas.getContext("2d", { willReadFrequently: true });
+	if (!context) return false;
+	context.drawImage(image, 0, 0);
+	const frame = context.getImageData(0, 0, 320, 240);
+	deblock(frame.data, 320, 240);
+	context.putImageData(frame, 0, 0);
+	return true;
+}
 
 const zoom = select("#zoom");
 const frame = select("figure");
@@ -44,9 +62,15 @@ function sizePreview(width, height) {
 	frame.style.aspectRatio = `${width} / ${height}`;
 }
 
-async function resubscribe(data) {
-	await data.stopNotifications();
+// A bonded host can report a cached subscription before the peripheral sees it.
+async function subscribe(data, active) {
 	await data.startNotifications();
+	if (active()) await resubscribe(data, active);
+}
+
+async function resubscribe(data, active = () => true) {
+	await data.stopNotifications();
+	if (active()) await data.startNotifications();
 }
 
 function finish(message) {
@@ -63,6 +87,7 @@ function finish(message) {
 	receiver = undefined;
 	status.textContent = message;
 	shoot.disabled = !shutter;
+	resolution.disabled = !shutter || stillOptions.hidden;
 }
 
 let connection;
@@ -76,11 +101,14 @@ function disconnect(event) {
 	liveOutput?.removeEventListener("characteristicvaluechanged", receive);
 	liveOutput = undefined;
 	liveMode.textContent = "—";
+	select("#sample").textContent = "";
 	output?.removeEventListener("characteristicvaluechanged", receive);
 	device?.removeEventListener("gattserverdisconnected", disconnect);
 	device?.gatt.disconnect();
 	device = shutter = output = undefined;
 	controls.clear();
+	stillOptions.hidden = true;
+	resolution.value = "0";
 	if (save.hidden) sizePreview(320, 240);
 	select("#format").textContent = "";
 	select("#reported-format").textContent = "—";
@@ -133,7 +161,7 @@ connect.onclick = async () => {
 		const data = await camera.getCharacteristic(service.replace("0100", "0102"));
 		if (!active()) return;
 		stage("画像通知の購読");
-		await data.startNotifications();
+		await subscribe(data, active);
 		if (!active()) return;
 		stage("画質項目の探索");
 		const reported = await controls.load(
@@ -176,6 +204,19 @@ connect.onclick = async () => {
 		select("#format").textContent = format;
 		select("#reported-format").textContent = format || "取得できません";
 		select("h1").textContent = current.name || "BLE Camera";
+		stage("静止画の解像度を確認");
+		try {
+			const capability = await (await camera.getCharacteristic(service.replace("0100", "0107")))?.readValue();
+			if (!active()) return;
+			if (capability?.byteLength === 1 && capability.getUint8(0) === 1) {
+				stillOptions.hidden = false;
+				select("#default-size").hidden = width === 320;
+				select("#default-size").textContent = width ? `${width} × ${height}` : "標準";
+				resolution.value = width === 320 ? "2" : "0";
+			}
+		} catch {
+			if (!active()) return;
+		}
 		stage("ライブ通知の探索");
 		let channel;
 		try {
@@ -183,7 +224,7 @@ connect.onclick = async () => {
 			if (!channel) throw new DOMException("Live Image", "NotFoundError");
 			if (active()) {
 				stage("ライブ通知の購読");
-				await channel.startNotifications();
+				await subscribe(channel, active);
 				if (!active()) return;
 				liveOutput = channel;
 				liveOutput.addEventListener("characteristicvaluechanged", receive);
@@ -225,6 +266,7 @@ live.onclick = () => {
 	if (liveOutput) liveMode.textContent = "Notify";
 	stream = { start: performance.now(), frames: 0, notify: !!liveOutput, retries: 0, failures: 0, dropped: 0 };
 	mode.disabled = true;
+	resolution.disabled = true;
 	progress.style.visibility = "hidden";
 	live.textContent = "停止";
 	live.setAttribute("aria-pressed", "true");
@@ -245,7 +287,11 @@ function dropFrame(request) {
 	return capture();
 }
 
-async function retryStill(request) {
+function shutterBytes(id, size) {
+	return size ? Uint8Array.of(id, size) : Uint8Array.of(id);
+}
+
+async function retryStill(request, size) {
 	if (receiver !== request || request.offset || stream) return;
 	// Retire the previous ID before awaiting any BLE operation.
 	id = (id % 255) + 1;
@@ -256,7 +302,7 @@ async function retryStill(request) {
 		await resubscribe(output);
 		if (receiver !== retry) return;
 		retry.sentAt = performance.now();
-		await shutter.writeValueWithResponse(Uint8Array.of(retry.id));
+		await shutter.writeValueWithResponse(shutterBytes(retry.id, size));
 		if (receiver === retry && !retry.offset) {
 			firstPacketTimer = setTimeout(() => {
 				if (receiver === retry && !retry.offset) finish("画像が届きません。カメラを再起動して再接続してください。");
@@ -268,6 +314,8 @@ async function retryStill(request) {
 }
 
 async function capture() {
+	const size = stream || stillOptions.hidden ? 0 : Number(resolution.value);
+	resolution.disabled = true;
 	live.disabled = !stream;
 	shoot.disabled = true;
 	if (!stream) progress.value = 0;
@@ -289,9 +337,9 @@ async function capture() {
 		}
 		request.sentAt = performance.now();
 		const fast = stream?.notify;
-		await shutter.writeValueWithResponse(fast ? Uint8Array.of(request.id, 1) : Uint8Array.of(request.id));
+		await shutter.writeValueWithResponse(shutterBytes(request.id, fast ? 1 : size));
 		if (!stream && receiver === request && !request.offset)
-			firstPacketTimer = setTimeout(() => retryStill(request), 3000);
+			firstPacketTimer = setTimeout(() => retryStill(request, size), 3000);
 		if (fast && request === receiver && !request.offset) {
 			clearTimeout(timer);
 			timer = setTimeout(() => dropFrame(request), 3000);
@@ -314,6 +362,7 @@ function watchPush(session) {
 	clearTimeout(timer);
 	timer = setTimeout(() => {
 		session.dropped++;
+		session.refreshSubscriptions = true;
 		void retryPush(session, "3秒間データを受信できませんでした");
 	}, 3000);
 }
@@ -326,21 +375,42 @@ function retryPush(session, reason) {
 }
 
 function startPush(session) {
+	select("#sample").textContent = "";
 	shoot.disabled = true;
 	status.textContent = session.retries
 		? `MJPEG 配信を再試行しています（${session.retries}/2）…`
 		: "MJPEG 配信を開始しています…";
 	liveMode.textContent = "MJPEG · Notify";
-	const push = { count: 0, writing: Promise.resolve(), ready: false };
+	const push = {
+		unpackMs: 0,
+		decodeMs: 0,
+		shown: 0,
+		grantMs: 0,
+		grants: 0,
+		sampleNumber: 0,
+		count: 0,
+		writing: Promise.resolve(),
+		ready: false,
+	};
 	session.push = push;
 	push.writing = push.writing
 		.then(async () => {
+			const active = () => stream === session && session.push === push && !push.stopping;
+			if (!active()) return;
+			if (session.refreshSubscriptions) {
+				session.refreshSubscriptions = false;
+				await resubscribe(output, () => stream === session);
+				if (!active()) return;
+				await resubscribe(liveOutput, () => stream === session);
+				if (!active()) return;
+			}
 			await controls.apply();
-			if (stream !== session || session.push !== push || push.stopping) return;
+			if (!active()) return;
 			id = (id % 255) + 1;
 			receiver = new Receiver(id);
 			receiver.sentAt = performance.now();
 			push.ready = true;
+			push.sample = push.displayStart = performance.now();
 			await shutter.writeValueWithResponse(Uint8Array.of(0, 2, id));
 			if (session.push === push && stream === session && !push.stopping) watchPush(session);
 		})
@@ -365,7 +435,7 @@ async function endPush(session, action = "stop", message = "ライブ停止 · �
 		session.push = undefined;
 		live.disabled = false;
 		// Skip IDs that may already be queued by the peripheral.
-		id = ((id + 2) % 255) + 1;
+		id = ((id + (push.scanPrefix ? 4 : 2)) % 255) + 1;
 		if (action === "restart") return startPush(session);
 		progress.value = 0;
 		finish(message);
@@ -394,16 +464,32 @@ function advancePush(session, push, frameData) {
 	id = (id % 255) + 1;
 	receiver = new Receiver(id);
 	receiver.sentAt = performance.now();
-	if (++push.count % 2 === 0) {
-		push.writing = push.writing
-			.then(() => {
-				if (stream === session && !push.stopping) return shutter.writeValueWithResponse(Uint8Array.of(0, 4));
-			})
-			.catch(() => {
-				if (stream === session && !push.stopping) void retryPush(session, "継続要求に失敗しました");
-			});
-	}
 	return queuePreview(session, push, frameData);
+}
+
+function supportsPackedJPEG() {
+	try {
+		new DecompressionStream("deflate-raw");
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function writeStreamCommand(session, push, command) {
+	push.writing = push.writing
+		.then(async () => {
+			if (stream !== session || push.stopping) return;
+			const started = performance.now();
+			await shutter.writeValueWithResponse(Uint8Array.of(0, command));
+			if (command === 4) {
+				push.grantMs += performance.now() - started;
+				push.grants++;
+			}
+		})
+		.catch(() => {
+			if (stream === session && !push.stopping) void retryPush(session, "継続要求に失敗しました");
+		});
 }
 
 async function receive(event) {
@@ -414,7 +500,10 @@ async function receive(event) {
 	try {
 		const view = event.target.value;
 		if (view.byteLength && view.getUint8(0) !== request.id) return;
-		const bytes = request.push(view);
+		const first = request.offset === 0;
+		const bytes = request.push(view, push?.prefix, push?.scanPrefix);
+		// The first valid fragment proves the server spent the second credit.
+		if (push && first && ++push.count % 2 === 0 && !controls.changed()) writeStreamCommand(stream, push, 4);
 		clearTimeout(firstPacketTimer);
 		if (push) watchPush(stream);
 		else if (stream?.notify) {
@@ -427,8 +516,19 @@ async function receive(event) {
 			progress.value = request.offset / request.bytes.length;
 		}
 		if (!bytes) return;
+		if (push?.count === 1 && bytes.length > prefixSize && supportsPackedJPEG()) {
+			push.prefix = bytes.slice(0, prefixSize);
+			writeStreamCommand(stream, push, 5);
+		}
+		if (push?.count === 1 && bytes.length > scanStart && bytes[609] === 255 && bytes[610] === 218) {
+			push.scanPrefix = bytes.slice(0, scanStart);
+			writeStreamCommand(stream, push, 6);
+		}
 		const frameData = { request, bytes, receivedAt: new Date(Date.now()), received: performance.now() };
-		if (push) return advancePush(stream, push, frameData);
+		if (push) {
+			request.number = push.count;
+			return advancePush(stream, push, frameData);
+		}
 		return display(frameData);
 	} catch (error) {
 		if (push) {
@@ -443,6 +543,12 @@ async function receive(event) {
 async function display({ request, bytes, receivedAt, received }, push = undefined) {
 	let url;
 	try {
+		if (request.scan) bytes = unpackScan(bytes, push.scanPrefix);
+		else if (request.packed) {
+			bytes = await unpackJPEG(bytes, push.prefix);
+			if (stream?.push !== push || push.stopping) return;
+		}
+		const unpacked = performance.now();
 		url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
 		const preview = new Image();
 		preview.src = url;
@@ -453,17 +559,40 @@ async function display({ request, bytes, receivedAt, received }, push = undefine
 		select("#decode-time").textContent = `${(performance.now() - received).toFixed(1)} ms`;
 		if (!save.hidden) URL.revokeObjectURL(save.href);
 		sizePreview(preview.naturalWidth, preview.naturalHeight);
-		photo.src = save.href = url;
+		const filtered = !!push && smoothPreview(preview);
+		canvas.hidden = !filtered;
+		if (!filtered) photo.src = url;
+		save.href = url;
 		save.download = filename(receivedAt);
 		url = undefined;
 		select("#empty").hidden = true;
-		photo.hidden = save.hidden = false;
+		photo.hidden = filtered;
+		save.hidden = false;
 		select("#format").textContent = `JPEG · ${preview.naturalWidth} × ${preview.naturalHeight}`;
 		select("#last-frame").textContent =
 			`${preview.naturalWidth} × ${preview.naturalHeight} · ${bytes.length.toLocaleString("ja-JP")} B`;
 		if (stream) {
 			if (!push) clearTimeout(timer);
 			stream.frames++;
+			if (push) {
+				push.shown++;
+				push.unpackMs += unpacked - received;
+				push.decodeMs += performance.now() - unpacked;
+				if (request.number % 150 === 0) {
+					const now = performance.now();
+					const count = request.number - push.sampleNumber;
+					push.sampleNumber = request.number;
+					const rx = ((count * 1000) / (received - push.sample)).toFixed(2);
+					const grant = push.grants ? (push.grantMs / push.grants).toFixed(2) : "—";
+					const info = `n=${request.number} id=${request.id} rx=${rx} fps shown=${push.shown} fps=${((push.shown * 1000) / (now - push.displayStart)).toFixed(2)} unpack=${(push.unpackMs / push.shown).toFixed(2)} decode=${(push.decodeMs / push.shown).toFixed(2)} grant=${grant}`;
+					console.info(`MJPEG ${info}`);
+					select("#sample").textContent =
+						`直近${count}枚 · 受信 ${rx} fps · 表示 ${((push.shown * 1000) / (now - push.displayStart)).toFixed(2)} fps`;
+					push.sample = received;
+					push.displayStart = now;
+					push.shown = push.unpackMs = push.decodeMs = push.grantMs = push.grants = 0;
+				}
+			}
 			stream.retries = 0;
 			stream.failures = 0;
 			const fps = (1000 * stream.frames) / (performance.now() - stream.start);
